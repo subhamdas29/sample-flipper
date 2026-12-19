@@ -1,4 +1,4 @@
-/* Sample Flipper. Tokens first; everything else reads from them. */
+/* Fliplab. Tokens first; everything else reads from them. */
 :root {
   color-scheme: light dark;
   --bg: light-dark(#e6e6e3, #0f0f0f);

@@ -1,6 +1,6 @@
-# sample-flipper
+# Fliplab
 
-Working name. Upload any sound, chop it onto 16 pads, flip it (reverse, pitch, speed, filters, stutter) and rebuild it into a new loop. Built for people who love making music but don't know music theory. It runs as a Claude artifact: a sandboxed web page hosted on claude.ai.
+Upload any sound, chop it onto 16 pads, flip it (reverse, pitch, speed, filters, stutter) and rebuild it into a new loop. Built for people who love making music but don't know music theory. It runs as a Claude artifact: a sandboxed web page hosted on claude.ai.
 
 ## Status
 

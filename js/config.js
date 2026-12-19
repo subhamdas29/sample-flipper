@@ -1,6 +1,7 @@
 // Single place for names, limits and defaults. Rename the app here
-// (plus <title> and the claude:search meta in index.html).
-export const APP_NAME = 'Sample Flipper';
+// (plus <title>, the claude:search meta and the #app-name text in index.html).
+// APP_SLUG names the IndexedDB database: changing it loses saved projects.
+export const APP_NAME = 'Fliplab';
 export const APP_SLUG = 'sample-flipper';
 
 export const SAMPLE_RATE = 44100;
