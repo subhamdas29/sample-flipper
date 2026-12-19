@@ -4,8 +4,8 @@ Working name. Upload any sound, chop it onto 16 pads, flip it (reverse, pitch, s
 
 ## Status
 
-- Stage 0, platform test page: built in `lab/`. Results in `docs/stage-0-results.md`.
-- Stage 1, sample flipper: foundation built (audio engine, upload and drag-in, waveform with zoom and draggable chop markers, 16 pads with keyboard keys, per-pad reverse, pitch, volume and pan, auto-save). Next: auto-chop by hits and beats, pattern lane, whole-flip tools, "Flip it" with Claude, WAV export.
+- Stage 0, platform test page: built in `lab/`, passing locally. The in-viewer run on claude.ai is still to do. Results in `docs/stage-0-results.md`.
+- Stage 1, sample flipper: foundation built (audio engine, upload and drag-in, waveform with zoom and draggable chop markers, 16 pads with keyboard keys, per-pad reverse, pitch, volume and pan, auto-save). Next: auto-chop by hits and beats, pattern lane, whole-flip tools, "Flip it" with Claude, export.
 
 ## Run it locally
 
