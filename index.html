@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fliplab</title>
-<meta name="claude:search" content="Fliplab is a sampler for chopping and flipping sounds without needing music theory. Load a sound or use the demo loop, chop it automatically by hits or beats or into equal parts, see it as a waveform split into chops, and play the chops from 16 pads by tap or keyboard. Each pad can be reversed, pitched, panned and set louder or quieter. A clean, hardware-style beat making tool, like an MPC or a chop sampler.">
+<meta name="claude:search" content="Fliplab is a sampler and song maker for chopping and flipping sounds without needing music theory. Add several sounds to one project, chop each automatically by hits or beats or into equal parts, and play the chops from 16 pads by tap or keyboard. Each pad can be reversed, pitched, panned and set louder or quieter. Then build a song on a multi-track timeline: place clips of chops or whole sounds on tracks, stack them, move them, mute tracks and play everything together in a loop. A clean, hardware-style beat making tool, like an MPC with a playlist view in the spirit of FL Studio.">
+<link rel="icon" href="data:,">
 <meta name="color-scheme" content="light dark">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,13 +21,14 @@
   <div class="top-actions">
     <div class="meter" aria-hidden="true"><span id="meter-fill"></span></div>
     <button class="btn" id="stop" type="button" title="Stop all (Esc)">Stop</button>
-    <label class="btn primary" for="file">Load sound</label>
+    <label class="btn primary" for="file" id="file-label">Add sound</label>
     <input id="file" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac" class="visually-hidden">
   </div>
 </header>
 
 <main class="app">
   <section class="panel wave-panel" id="wave-panel" aria-label="Sample">
+    <div class="sounds" id="sounds"></div>
     <div class="bar">
       <div class="sample-info">
         <strong id="sample-name">Loading</strong>
@@ -98,6 +100,35 @@
       <button type="button" class="btn quiet" id="insp-reset">Reset pad</button>
     </div>
   </aside>
+
+  <section class="panel song-panel" id="song" aria-labelledby="song-title">
+    <div class="bar">
+      <div class="song-tools">
+        <h2 class="h" id="song-title">Song</h2>
+        <button type="button" class="btn primary" id="song-play" aria-pressed="false" title="Play or stop the song (Space)">Play song</button>
+        <label class="field-inline" for="song-tempo" title="Beats per minute">Tempo
+          <input type="number" id="song-tempo" inputmode="numeric" min="60" max="180" step="1" value="92"></label>
+        <label class="field-inline" for="song-bars">Length
+          <select id="song-bars"></select></label>
+      </div>
+      <div class="song-tools">
+        <label class="field-inline brush-field" for="brush">Place
+          <select id="brush"></select></label>
+        <button type="button" class="btn" id="song-delete" disabled>Delete clip</button>
+        <button type="button" class="btn" id="song-add-track">Add track</button>
+        <div class="seg" role="group" aria-label="Song zoom">
+          <button type="button" class="seg-btn icon" id="song-zoom-out" aria-label="Zoom the song out">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg>
+          </button>
+          <button type="button" class="seg-btn icon" id="song-zoom-in" aria-label="Zoom the song in">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="song-scroll" id="song-scroll"></div>
+    <p class="note">Tap an empty spot on a track to place what is chosen in Place. Drag a clip to move it, onto another track too. Clips stack and play together, and follow their pad's settings. Space plays the song.</p>
+  </section>
 </main>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

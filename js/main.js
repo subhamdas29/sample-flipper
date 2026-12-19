@@ -1,24 +1,30 @@
 // Boots the app: loads the saved project or the demo, then wires the views to the engine.
-import { APP_NAME, PAD_KEYS, SLICE_CHOICES } from './config.js';
+import { APP_NAME, PAD_KEYS, SLICE_CHOICES, MAX_SOUNDS, MAX_TOTAL_SECONDS, MAX_TRACKS, BAR_CHOICES } from './config.js';
 import { analyseBuffer, analysisRanIn } from './audio/analyser.js';
 import { Engine } from './audio/engine.js';
 import { decodeBytes, looksLikeAudio, DecodeError } from './audio/decode.js';
-import { renderDemo, DEMO } from './audio/demo.js';
+import { DEMO_SOUNDS } from './audio/demo.js';
 import { equalSlices, moveBoundary, pointsFromHits, pointsFromBeats } from './audio/chop.js';
-import { Project } from './state.js';
+import { SongPlayer, renderSong } from './audio/song.js';
+import { Project, migrateV1, newId } from './state.js';
 import * as store from './store.js';
 import { Waveform, cssColor } from './ui/waveform.js';
 import { Pads } from './ui/pads.js';
 import { Inspector } from './ui/inspector.js';
+import { Timeline } from './ui/timeline.js';
+import { SoundList } from './ui/sounds.js';
 
 const $ = (id) => document.getElementById(id);
 
 const engine = new Engine();
 const project = new Project();
-let buffer = null;
+const player = new SongPlayer(engine, project);
+// Decoded audio and its analysis (a promise), per sound id.
+const buffers = new Map();
+const analyses = new Map();
+let buffer = null; // the active sound's audio
 let saveEnabled = false;
-// Analysis of the current sample: a promise, replaced whenever the sample changes.
-let analysis = Promise.resolve(null);
+const audioKey = (id) => `audio:${id}`;
 
 document.getElementById('app-name').textContent = APP_NAME;
 
@@ -56,11 +62,129 @@ const wave = new Waveform($('wave'), {
 const pads = new Pads($('pads'), { onPress: (i) => press(i) });
 
 const inspector = new Inspector({
-  onChange: (patch) => project.setPad(project.selected, patch),
+  onChange(patch) {
+    // Make the reversed copy now, so the next tap plays without a pause.
+    if (patch.reverse) void engine.sounds.get(project.activeId)?.reversed;
+    project.setPad(project.selected, patch);
+  },
   onPlay: () => press(project.selected),
   onReset: () => project.resetPad(project.selected),
   onFocus: () => wave.focusChop(project.selected),
 });
+
+// ---------- Sounds and song ----------
+const soundList = new SoundList($('sounds'), {
+  onPick: (id) => project.setActive(id),
+  onRemove(id) {
+    const name = project.sound(id)?.name || 'Sound';
+    const clips = project.removeSound(id);
+    if (clips < 0) return;
+    engine.removeSound(id);
+    buffers.delete(id);
+    analyses.delete(id);
+    store.remove(audioKey(id));
+    toast(clips ? `Removed ${name} and its ${clips} ${clips === 1 ? 'clip' : 'clips'} in the song.` : `Removed ${name}.`);
+  },
+});
+
+const songState = () => ({ project, buffers, color: cssColor('--clip-wave', $('song-scroll')) });
+
+const timeline = new Timeline($('song-scroll'), {
+  onPlace(track, step) {
+    const clip = project.addClip(track, step);
+    if (clip) audition(clip);
+  },
+  onPress(id) {
+    project.selectClip(id);
+    const found = project.findClip(id);
+    if (found) audition(found.clip);
+  },
+  onMove: (id, track, step) => project.moveClip(id, track, step),
+  onRemove: (id) => project.removeClip(id),
+  onMute: (track, mute) => project.setTrack(track, { mute }),
+  onZoom: renderSongBar,
+});
+
+/** Play a clip right now, the way the song would. One at a time, so taps do not pile up. */
+let auditionVoice = null;
+function audition(clip) {
+  if (player.playing) return;
+  const ctx = engine.unlock();
+  if (auditionVoice) {
+    try {
+      auditionVoice.src.stop();
+    } catch {
+      // Already ended.
+    }
+  }
+  auditionVoice = engine.playAt(clip.sound, project.clipChop(clip), project.clipSettings(clip), ctx.currentTime + 0.001);
+}
+
+function toggleSong() {
+  if (auditionVoice) {
+    try {
+      auditionVoice.src.stop();
+    } catch {
+      // Already ended.
+    }
+  }
+  player.toggle();
+}
+
+function brushOptions() {
+  return project.sounds.map((s) => {
+    const pads = Array.from({ length: s.points.length - 1 }, (_, i) =>
+      `<option value="${s.id}|${i}">${escapeHtml(s.name)}, pad ${i + 1}</option>`).join('');
+    return `<optgroup label="${escapeHtml(s.name)}"><option value="${s.id}|-1">${escapeHtml(s.name)}, whole sound</option>${pads}</optgroup>`;
+  }).join('');
+}
+
+let brushKey = '';
+function renderSongBar() {
+  const song = project.song;
+  const playBtn = $('song-play');
+  playBtn.textContent = player.playing ? 'Stop song' : 'Play song';
+  playBtn.setAttribute('aria-pressed', String(player.playing));
+  const tempo = $('song-tempo');
+  if (document.activeElement !== tempo) tempo.value = String(song.tempo);
+  $('song-bars').value = String(song.bars);
+  $('song-add-track').disabled = song.tracks.length >= MAX_TRACKS;
+  $('song-delete').disabled = !project.selectedClip;
+  $('song-zoom-in').disabled = !timeline.canZoomIn;
+  $('song-zoom-out').disabled = !timeline.canZoomOut;
+  // Rebuild the brush list only when the sounds or their chops change.
+  const key = project.sounds.map((s) => `${s.id}:${s.name}:${s.points.length}`).join(',');
+  const select = $('brush');
+  if (key !== brushKey) {
+    brushKey = key;
+    select.innerHTML = brushOptions();
+  }
+  select.value = `${project.brush.sound}|${project.brush.pad}`;
+}
+
+$('brush').addEventListener('change', (e) => {
+  const [sound, pad] = e.target.value.split('|');
+  project.setBrush(sound, Number(pad));
+});
+$('song-play').addEventListener('click', toggleSong);
+$('song-tempo').addEventListener('change', (e) => {
+  project.setTempo(e.target.value);
+  e.target.value = String(project.song.tempo);
+});
+$('song-bars').innerHTML = BAR_CHOICES.map((b) => `<option value="${b}">${b} ${b === 1 ? 'bar' : 'bars'}</option>`).join('');
+$('song-bars').addEventListener('change', (e) => project.setBars(Number(e.target.value)));
+$('song-add-track').addEventListener('click', () => project.addTrack());
+$('song-delete').addEventListener('click', () => project.selectedClip && project.removeClip(project.selectedClip));
+$('song-zoom-in').addEventListener('click', () => timeline.zoomBy(1));
+$('song-zoom-out').addEventListener('click', () => timeline.zoomBy(-1));
+player.addEventListener('state', () => {
+  renderSongBar();
+  if (!player.playing) timeline.setPlayhead(null);
+});
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
 
 function press(index) {
   const chop = project.chop(index);
@@ -70,9 +194,31 @@ function press(index) {
 }
 
 function render(what) {
+  if (what === 'song' || what === 'brush' || what === 'sounds') {
+    if (what !== 'brush') timeline.request(songState());
+    renderSongBar();
+    if (what !== 'sounds') return;
+  }
+  if (what === 'sounds') {
+    soundList.update(project);
+    $('file-label').classList.toggle('is-full', project.full);
+    return;
+  }
   if (what === 'sample') {
+    const next = buffers.get(project.activeId) || null;
+    if (next !== buffer) {
+      buffer = next;
+      engine.setActive(project.activeId);
+      wave.setBuffer(buffer);
+      showTempo(null);
+      analyses.get(project.activeId)?.then((r) => buffer === next && showTempo(r), () => {});
+    }
     $('sample-name').textContent = project.sample?.name || 'No sound';
     $('sample-len').textContent = buffer ? `${buffer.duration.toFixed(2)} s` : '';
+  }
+  if (what !== 'drag' && what !== 'select') {
+    timeline.request(songState());
+    renderSongBar();
   }
   if (what !== 'pad') wave.setPoints(project.points);
   wave.setSelected(project.selected);
@@ -102,11 +248,14 @@ $('wave-scroll').addEventListener('input', (e) => {
 });
 $('stop').addEventListener('click', () => engine.stopAll());
 
+$('stop').addEventListener('click', () => player.stop());
+
 const chopMode = (b) => (/^\d+$/.test(b.dataset.chop) ? Number(b.dataset.chop) : b.dataset.chop);
 
 /** Chop the current sample by hits, beats or into equal parts. */
 async function chop(mode) {
   if (!buffer) return;
+  const analysis = analyses.get(project.activeId) || Promise.resolve(null);
   if (SLICE_CHOICES.includes(mode)) {
     // Slice between the current outer markers, so a trimmed sample stays trimmed.
     const a = project.points[0] ?? 0;
@@ -155,6 +304,18 @@ window.addEventListener('keydown', (e) => {
   if (typing) return;
   if (e.key === 'Escape') {
     engine.stopAll();
+    player.stop();
+    return;
+  }
+  const onControl = t instanceof HTMLElement && t.closest('button, select, input, label, a');
+  if (e.key === ' ' && !onControl) {
+    e.preventDefault();
+    if (!e.repeat) toggleSong();
+    return;
+  }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !onControl && project.selectedClip) {
+    e.preventDefault();
+    project.removeClip(project.selectedClip);
     return;
   }
   const i = PAD_KEYS.indexOf(e.key.toLowerCase());
@@ -175,6 +336,7 @@ let lastLevel = 0;
 function frame() {
   if (engine.ctx) {
     wave.setPlayheads(engine.playheads());
+    timeline.setPlayhead(player.position());
     const level = Math.min(1, engine.level() * 1.2);
     const shown = Math.max(level, lastLevel * 0.85);
     if (Math.abs(shown - lastLevel) > 0.002) meterFill.style.transform = `scaleX(${shown.toFixed(3)})`;
@@ -185,17 +347,17 @@ function frame() {
 requestAnimationFrame(frame);
 
 // ---------- Loading ----------
-async function useSample(sampleMeta, buf) {
-  buffer = buf;
-  engine.setSample(buf);
-  wave.setBuffer(buf);
-  showTempo(null);
-  analysis = analyseBuffer(buf);
-  analysis.then((r) => buf === buffer && showTempo(r), () => {});
-  // Start from equal slices; chop('hits') or a restored project replaces them.
-  const mode = SLICE_CHOICES.includes(project.slices) ? project.slices : 16;
-  project.setSample(sampleMeta, equalSlices(buf.duration, mode), mode);
+/** Register decoded audio under `meta.id` and add it to the project as the active sound. */
+function useSound(meta, buf) {
+  const id = meta.id || newId('s');
+  buffers.set(id, buf);
+  engine.addSound(id, buf);
+  analyses.set(id, analyseBuffer(buf));
+  const mode = SLICE_CHOICES.includes(meta.slices) ? meta.slices : 16;
+  return project.addSound({ ...meta, id }, buf.duration, equalSlices(buf.duration, mode), mode);
 }
+
+const totalSeconds = () => project.sounds.reduce((sum, s) => sum + s.duration, 0);
 
 async function loadFile(file) {
   if (!file) return;
@@ -203,17 +365,26 @@ async function loadFile(file) {
     toast('That file is not a sound. Try a WAV, MP3 or OGG file.');
     return;
   }
+  if (project.full) {
+    toast(`A project holds up to ${MAX_SOUNDS} sounds. Remove one to add another.`);
+    return;
+  }
   $('sample-name').textContent = 'Loading';
   try {
     const bytes = await file.arrayBuffer();
     const { buffer: buf, trimmed, originalSeconds } = await decodeBytes(bytes);
-    await useSample({ name: file.name, source: 'upload' }, buf);
+    if (totalSeconds() + buf.duration > MAX_TOTAL_SECONDS) {
+      toast(`Sounds in one project can add up to ${MAX_TOTAL_SECONDS / 60} minutes. Remove a sound to make room.`);
+      render('sample');
+      return;
+    }
+    const s = useSound({ name: file.name, source: 'upload', slices: 16 }, buf);
     // A fresh sound is chopped by its hits, which is what most people want first.
     chop('hits');
     if (trimmed) {
       toast(`That sound is ${Math.round(originalSeconds)} seconds long. The first ${Math.round(buf.duration)} seconds are loaded.`);
     }
-    const saved = await store.set('audio', { name: file.name, type: file.type, bytes });
+    const saved = await store.set(audioKey(s.id), { name: file.name, type: file.type, bytes });
     if (!saved) toast('This sound will not be remembered after you close the page, because storage is blocked here.');
   } catch (err) {
     toast(err instanceof DecodeError ? err.message : 'Something went wrong loading that sound.');
@@ -252,25 +423,69 @@ window.addEventListener('drop', (e) => {
 });
 
 // ---------- Boot ----------
-async function boot() {
-  const saved = await store.get('project');
-  let restored = false;
-  if (saved?.sample?.source === 'upload') {
-    const audio = await store.get('audio');
-    if (audio?.bytes) {
-      try {
-        const { buffer: buf } = await decodeBytes(audio.bytes);
-        await useSample({ name: audio.name || 'Your sound', source: 'upload' }, buf);
-        restored = project.restore(saved, buf.duration);
-      } catch {
-        restored = false;
-      }
-    }
+async function decodeSaved(raw) {
+  if (raw?.source === 'demo') {
+    const demo = DEMO_SOUNDS[raw.demo] || DEMO_SOUNDS.loop;
+    return demo.render();
   }
-  if (!buffer) {
-    const buf = await renderDemo();
-    await useSample({ name: DEMO.name, source: 'demo' }, buf);
-    if (saved?.sample?.source === 'demo') restored = project.restore(saved, buf.duration);
+  const audio = await store.get(audioKey(raw?.id));
+  if (!audio?.bytes) return null;
+  try {
+    return (await decodeBytes(audio.bytes)).buffer;
+  } catch {
+    return null;
+  }
+}
+
+/** Turn a save from before several sounds were allowed into the current shape. */
+async function upgrade(saved) {
+  if (saved?.v !== 1) return saved;
+  if (saved.sample?.source === 'upload') {
+    const audio = await store.get('audio');
+    if (!audio?.bytes) return null;
+    const id = 's1';
+    if (await store.set(audioKey(id), audio)) await store.remove('audio');
+    return migrateV1(saved, id, audio.name || 'Your sound');
+  }
+  return migrateV1(saved, DEMO_SOUNDS.loop.id, DEMO_SOUNDS.loop.name);
+}
+
+/** First visit: both demo sounds, and a short song that stacks them. */
+async function startFresh() {
+  const [loop, bass] = await Promise.all([DEMO_SOUNDS.loop.render(), DEMO_SOUNDS.bass.render()]);
+  useSound({ id: DEMO_SOUNDS.bass.id, name: DEMO_SOUNDS.bass.name, source: 'demo', demo: 'bass', slices: 8 }, bass);
+  useSound({ id: DEMO_SOUNDS.loop.id, name: DEMO_SOUNDS.loop.name, source: 'demo', demo: 'loop', slices: 16 }, loop);
+  const L = DEMO_SOUNDS.loop.id;
+  const B = DEMO_SOUNDS.bass.id;
+  // Loop all four bars, bass in on bar 3, and a stutter of chop 3 to lead back to the top.
+  project.addClip(0, 0, L, -1);
+  project.addClip(0, 32, L, -1);
+  project.addClip(1, 32, B, -1);
+  for (const step of [56, 58, 60, 61, 62, 63]) project.addClip(2, step, L, 2);
+  project.selectClip(null);
+  project.setBrush(L, 0);
+}
+
+async function boot() {
+  const saved = await upgrade(await store.get('project'));
+  let restored = false;
+  if (saved?.v === 2 && Array.isArray(saved.sounds)) {
+    const durations = new Map();
+    const loaded = await Promise.all(saved.sounds.map((raw) => decodeSaved(raw)));
+    saved.sounds.forEach((raw, i) => {
+      const buf = loaded[i];
+      if (!buf) return;
+      buffers.set(raw.id, buf);
+      engine.addSound(raw.id, buf);
+      analyses.set(raw.id, analyseBuffer(buf));
+      durations.set(raw.id, buf.duration);
+    });
+    restored = project.restore(saved, durations);
+  }
+  if (!restored) {
+    buffers.clear();
+    analyses.clear();
+    await startFresh();
   }
   saveEnabled = true;
   if (!restored) saveProject();
@@ -283,4 +498,9 @@ const ready = boot().catch((err) => {
 });
 
 // Handle for tests and debugging in the console.
-window.__app = { engine, project, wave, ready, chop, analysisRanIn, get buffer() { return buffer; }, get analysis() { return analysis; } };
+window.__app = {
+  engine, project, player, wave, timeline, ready, chop, analysisRanIn,
+  get buffer() { return buffer; },
+  get analysis() { return analyses.get(project.activeId); },
+  renderSong: () => renderSong(project, engine.sounds),
+};
