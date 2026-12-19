@@ -1,0 +1,101 @@
+# CLAUDE.md
+
+Working notes for Claude (and anyone else) building this project. Keep this file current: update the structure, commands and decisions log whenever they change.
+
+## What this is
+
+A music app that runs as a Claude artifact (a sandboxed web page on claude.ai), for people who love making music but don't know music theory. Upload any sound, chop it, flip it (reverse, pitch, speed, filters, stutter) and rebuild it into a new loop. Later stages add drums, effects and a melody.
+
+- Working name in code: `sample-flipper`. The public name is undecided. The display name lives in one place: `js/config.js` (`APP_NAME`) plus the `<title>` and `claude:search` meta in `index.html`. Change those three to rename.
+- Owner: Subham. Full plan: Notion page "Sample flipper music app - full plan" (https://app.notion.com/p/43bf3de6ad0c81a88d3acbb417332521).
+
+## Stages
+
+0. Test build of risky platform parts (`lab/`) - done, see `docs/stage-0-results.md`.
+1. Sample flipper (ship first) - in progress. Foundation done: audio engine, upload, waveform, 16 pads.
+2. Drums and effects.
+3. Piano roll without theory.
+4. Polish and launch.
+5. Sound lab.
+
+Stage 1 remaining, in order: auto-chop by hits and beats (Web Worker), per-pad speed/trim/fade/loop and time-stretch (Tone.js GrainPlayer), pattern lane (1 to 4 bars, tempo, swing), whole-flip tools (filter sweep, stutter, half/double time, tape stop), "Flip it" with Claude plus random fallback, WAV export, "Copy project" code, phone testing, publish.
+
+## Hard platform rules
+
+- Plain HTML, CSS and JavaScript ES modules. No bundler, no build step, no framework. Shipped files: `index.html`, `css/`, `js/`, `sounds/`.
+- External scripts only from `cdnjs.cloudflare.com`, `cdn.jsdelivr.net/npm` or `unpkg.com`, pinned to an exact version at least two weeks old. Never esm.sh. No fetch to other hosts.
+- Audio starts only after a user tap or key press. No microphone, no camera, no `window.open`, no `a[download]`, no `alert/confirm/prompt`.
+- Export goes through `await claude.use("downloads")`, then `downloads.save({filename, data})`. It resolves `null` for outsiders: hide the button and show a "make your own copy to export" line.
+- Claude calls go through `await claude.use("sample")` and `sample.json(...)`. Handle `null` (hide Claude features), rejection codes `not_granted` (hide) and `rate_limited` (back off, never loop). Ask for strict JSON, then validate and clamp every field before applying. Always have a random-flip fallback.
+- Capabilities are declared on the artifact after publishing: `downloads`, `sample`, `ui: {claims: "all"}`.
+- IndexedDB and localStorage always inside try/catch. The app must work with storage blocked.
+- Under 16 MB total. Sounds as WAV or MP3 only, CC0 or made in code, each listed in `sounds/CREDITS.md`.
+- Sample length capped at 90 seconds (longer files are cut, with a message).
+
+## Design rules
+
+- Looks like a serious audio tool: restrained, flat, precise. One accent colour (signal orange `--accent`), neutral greys, black ink. Light and dark themes from `prefers-color-scheme` and the viewer's `data-theme`.
+- No emojis anywhere: UI, copy, code comments, commits, docs. `npm run check` enforces this.
+- No AI-template looks: no purple gradients, glassmorphism, glows, hero sections, cards with accent bars, monospace eyebrows.
+- No music theory words in the UI (no key names, chord symbols, "BPM" as a main label, "semitone", "scale", "octave"). Use plain words: "higher/lower", "faster/slower", "steps". `npm run check` scans `index.html` and `js/ui/` for a banned list.
+- 44px minimum touch targets. Works at 360px wide and on desktop. Visible focus. Respects `prefers-reduced-motion`.
+- Pads must feel instant: trigger on `pointerdown`, not `click`; visual feedback in the same frame.
+
+## Structure
+
+```
+index.html              App shell (Stage 1)
+css/app.css             All app styles, tokens at the top
+js/config.js            APP_NAME, limits, key map, defaults
+js/main.js              Boots the app, wires UI to the engine and state
+js/state.js             Project state (sample, chops, pads) and change events
+js/store.js             IndexedDB auto-save, all calls guarded
+js/audio/engine.js      AudioContext, master bus, pad voices, offline render
+js/audio/decode.js      File to AudioBuffer, 90 s cap, mono/stereo handling
+js/audio/demo.js        Code-made demo loop (CC0, no files)
+js/audio/chop.js        Chop point helpers (equal slices now, hits/beats next)
+js/audio/wav.js         WAV encoder (16-bit PCM)
+js/ui/waveform.js       Canvas waveform: zoom, scroll, draggable chop markers
+js/ui/pads.js           16-pad grid, keyboard map, per-pad mini waveforms
+js/ui/inspector.js      Selected pad controls (reverse, pitch, volume, pan)
+lab/                    Stage 0 platform test page (throwaway, publishable on its own)
+sounds/CREDITS.md       Licence and source of every shipped sound
+scripts/serve.mjs       Zero-dependency static server
+scripts/check.mjs       Repo checks: no emojis, allowed CDNs only, no theory words
+scripts/make-fixtures.mjs  Writes test WAV files into tests/fixtures
+tests/                  Playwright specs
+docs/                   Stage results, screenshots
+```
+
+## Commands
+
+```
+npm install                  # dev tooling only (Playwright)
+npx playwright install chromium
+npm run serve                # http://127.0.0.1:5173/  (lab at /lab/)
+npm run check                # repo rules
+npm test                     # check + all Playwright tests
+npm run screenshots          # refresh docs/screenshots at 390x844 and 1440x900
+```
+
+## Git workflow
+
+- `main` is protected by habit: work on a branch, open a PR, Subham merges.
+- Small commits with plain imperative messages, no emojis, no attribution lines.
+- Repo: private GitHub repo `subhamdas29/sample-flipper`. Nothing is published publicly. Artifacts are published private to the owner only.
+
+## Decisions log
+
+Newest last. Add a line whenever a technical or design choice is made.
+
+- 2026-12-20: Pads use raw Web Audio (`AudioBufferSourceNode`), not Tone.js players. Lowest latency, no library load before the first sound. Tone.js is loaded lazily later for GrainPlayer time-stretch and effects.
+- 2026-12-20: Tone.js pinned to 15.5.73 from cdnjs (released 2026-11-20, a month old at pin time).
+- 2026-12-20: Pitch in the foundation is tape-style (playbackRate), labelled "Pitch" in steps. Pitch without speed change comes with GrainPlayer.
+- 2026-12-20: Reverse uses a precomputed reversed copy of the whole sample, so any chop reverses with no per-hit work.
+- 2026-12-20: Every voice gets 3 ms fades at both edges to avoid clicks at chop boundaries.
+- 2026-12-20: Decoding uses an OfflineAudioContext at 44.1 kHz so files decode before the first tap. Demo loop is rendered the same way, so the app opens already chopped with no tap needed to see it.
+- 2026-12-20: Demo sample is a 2-bar loop made in code (no file, CC0 by construction), chopped into 16 slices.
+- 2026-12-20: Pad keys use the MPC layout: 1234 / QWER / ASDF / ZXCV, top row is pads 1 to 4.
+- 2026-12-20: Sliders (native range inputs, styled) instead of rotary knobs for per-pad controls: better on touch, keyboard accessible for free. Revisit knobs in Stage 2 for effects.
+- 2026-12-20: Type is Inter (Google Fonts) with tabular numbers for readouts; system-ui fallback. Accent is signal orange on neutral grey, in the spirit of hardware samplers.
+- 2026-12-20: Dev server is a 60-line Node script, not a package, to keep devDependencies to Playwright only.
