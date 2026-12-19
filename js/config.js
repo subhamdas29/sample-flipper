@@ -32,3 +32,16 @@ export const LIMITS = Object.freeze({
   volume: [0, 1],
   pan: [-1, 1],
 });
+
+// Several sounds per project. The total length cap keeps decoded audio within phone memory
+// (300 s of stereo float audio is about 106 MB).
+export const MAX_SOUNDS = 8;
+export const MAX_TOTAL_SECONDS = 300;
+
+// Song (arrangement): tracks of clips on a grid of steps, 16 steps to a bar.
+export const STEPS_PER_BAR = 16;
+export const MAX_TRACKS = 8;
+export const DEFAULT_TRACKS = 4;
+export const BAR_CHOICES = [1, 2, 4, 8, 16];
+export const SONG_DEFAULTS = Object.freeze({ tempo: 92, bars: 4 });
+export const TEMPO_RANGE = [60, 180];
