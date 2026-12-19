@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sample Flipper</title>
+<meta name="claude:search" content="A sampler for chopping and flipping sounds without needing music theory. Load a sound or use the demo loop, see it as a waveform split into chops, and play the chops from 16 pads by tap or keyboard. Each pad can be reversed, pitched, panned and set louder or quieter. A clean, hardware-style beat making tool, like an MPC or a chop sampler.">
+<meta name="color-scheme" content="light dark">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"></span>
+    <span id="app-name">Sample Flipper</span>
+  </div>
+  <div class="top-actions">
+    <div class="meter" aria-hidden="true"><span id="meter-fill"></span></div>
+    <button class="btn" id="stop" type="button" title="Stop all (Esc)">Stop</button>
+    <label class="btn primary" for="file">Load sound</label>
+    <input id="file" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac" class="visually-hidden">
+  </div>
+</header>
+
+<main class="app">
+  <section class="panel wave-panel" id="wave-panel" aria-label="Sample">
+    <div class="bar">
+      <div class="sample-info">
+        <strong id="sample-name">Loading</strong>
+        <span id="sample-len" class="muted"></span>
+      </div>
+      <div class="bar-tools">
+        <div class="seg" role="group" aria-label="Chop into equal parts">
+          <span class="seg-label">Chop into</span>
+          <button type="button" class="seg-btn" data-slices="4">4</button>
+          <button type="button" class="seg-btn" data-slices="8">8</button>
+          <button type="button" class="seg-btn" data-slices="16">16</button>
+        </div>
+        <div class="seg" role="group" aria-label="Zoom">
+          <button type="button" class="seg-btn icon" id="zoom-out" aria-label="Zoom out">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg>
+          </button>
+          <output id="zoom-level" class="seg-out">1x</output>
+          <button type="button" class="seg-btn icon" id="zoom-in" aria-label="Zoom in">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="wave-wrap">
+      <canvas id="wave" aria-label="Waveform. Drag the lines to move chop points, tap a chop to play it." role="img"></canvas>
+      <div class="drop" id="drop" hidden><span>Drop to load this sound</span></div>
+    </div>
+    <input type="range" id="wave-scroll" class="scroll" min="0" max="1000" value="0" aria-label="Scroll the waveform" hidden>
+    <p class="note">Drag a line to move a chop point. Tap a chop to hear it. Use sounds you made or have the rights to.</p>
+  </section>
+
+  <section class="panel pads-panel" aria-label="Pads">
+    <div class="bar">
+      <h2 class="h">Pads</h2>
+      <span class="muted" id="pads-hint">Tap a pad to hear it</span>
+    </div>
+    <div class="pads" id="pads"></div>
+    <p class="note keys-note">Keys 1 to 4, Q to R, A to F and Z to V play the pads. Esc stops.</p>
+  </section>
+
+  <aside class="panel inspector" id="inspector" aria-labelledby="insp-title">
+    <div class="bar">
+      <h2 class="h" id="insp-title">Pad 1</h2>
+      <span class="muted" id="insp-range"></span>
+    </div>
+    <div class="insp-body">
+      <div class="insp-actions">
+        <button type="button" class="btn primary" id="insp-play">Play</button>
+        <button type="button" class="btn toggle" id="insp-reverse" aria-pressed="false">Reverse</button>
+        <button type="button" class="btn" id="insp-focus">Zoom to chop</button>
+      </div>
+      <div class="field">
+        <div class="field-row"><label for="insp-pitch">Pitch</label><output id="insp-pitch-out" for="insp-pitch">Original</output></div>
+        <input type="range" id="insp-pitch" min="-12" max="12" step="1" value="0">
+        <div class="ends" aria-hidden="true"><span>Lower and slower</span><span>Higher and faster</span></div>
+      </div>
+      <div class="field">
+        <div class="field-row"><label for="insp-volume">Volume</label><output id="insp-volume-out" for="insp-volume">80%</output></div>
+        <input type="range" id="insp-volume" min="0" max="100" step="1" value="80">
+      </div>
+      <div class="field">
+        <div class="field-row"><label for="insp-pan">Pan</label><output id="insp-pan-out" for="insp-pan">Center</output></div>
+        <input type="range" id="insp-pan" min="-100" max="100" step="1" value="0">
+        <div class="ends" aria-hidden="true"><span>Left</span><span>Right</span></div>
+      </div>
+      <button type="button" class="btn quiet" id="insp-reset">Reset pad</button>
+    </div>
+  </aside>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
