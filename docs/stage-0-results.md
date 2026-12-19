@@ -7,7 +7,7 @@ https://claude.ai/artifact/Pomqy6K5BJ3iKXFE7aYxme
 
 The `downloads` capability only saves files whose extension is on its allowlist: `gif png jpg jpeg webp mp4 webm mov txt json md docx pptx epub csv ttf html svg pdf xlsx zip fig ics mp3 m4a tif tiff otf woff2 psd ai sketch step stp stl 3mf`. A `.wav` save is refused with `rejected_extension` (from the runtime type definitions, contract 0.2.111, checked 2026-12-20).
 
-Plan change, pending the in-viewer check below:
+Plan change, confirmed in the viewer on 2026-12-20 (`.wav` refused, `.zip` saved):
 
 - Export a `.zip` holding the `.wav` (lossless, what producers want; a store-only zip is about 60 lines of our own code, no library).
 - Add `.mp3` later for quick listening (lamejs from jsdelivr, LGPL, loaded unmodified).
@@ -27,9 +27,31 @@ Plan change, pending the in-viewer check below:
 | Save .wav / .zip | Not testable locally | Needs the viewer |
 | IndexedDB 2 MB after reload | Pass | |
 
-## In the viewer: to fill in
+## Summary
 
-Open the artifact link, press "Run all quick checks", pick an MP3 and a WAV, press "Ask Claude" (once allowing, once declining in a fresh view), "Save .wav", "Save .zip" and "Save 2 MB" then reload. Press "Copy results" and paste the text below each heading, or fill the table.
+As owner on Android, every platform part the app depends on works. The only failure is the expected `.wav` refusal, and the `.zip` fallback saves. AudioWorklet and WebAssembly both work, so SoundTouch in a worklet stays an option for cleaner time-stretch later. Still open: the second-account and signed-out runs, the IndexedDB reload check, the declined-consent path, and an MP3 decode confirmed separately from WAV.
+
+## Owner, Claude Android app (2026-12-20, 3:46 AM IST)
+
+POCO M2 Pro, Claude viewer. Reported by Subham.
+
+| Check | Result | Detail |
+| --- | --- | --- |
+| Tone.js 15.5.73 from cdnjs plays after a tap | Pass | Context running at 48000 Hz |
+| Uploaded MP3 and WAV decode | Pass | One result reported: 20.52 s, 2 channels. Which formats were picked was not recorded |
+| Uploaded file plays | Pass | Output latency 24 ms |
+| Web Worker from a blob URL | Pass | |
+| AudioWorklet from a blob URL | Pass | Ran 10 blocks |
+| WebAssembly | Pass | `instantiateStreaming` from a blob URL works |
+| Claude returns valid JSON (allowed) | Pass | 781 ms |
+| Claude declined shows `not_granted` | Not run | |
+| Save a 5 second `.wav` | Fail (expected) | `rejected_extension`: `.wav` is not allowed, `zip` and `mp3` are |
+| Save the `.wav` inside a `.zip` | Pass | 5.00 s, peak 0.40, 861 KB |
+| IndexedDB keeps 2 MB after reload | Saved, reload not checked | The 2 MB save passed; the result after a reload was not reported |
+
+## Still to run
+
+Open the artifact link, run every check, and paste the "Copy results" text here. For the IndexedDB row, press "Save 2 MB", reload, and note the row's text after the reload. For the declined path, open a fresh view, press "Ask Claude" and decline.
 
 | Check | Owner, desktop | Second signed-in account | Signed out, phone |
 | --- | --- | --- | --- |
