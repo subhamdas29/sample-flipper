@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Platform test bench</title>
+<meta name="claude:search" content="A test bench that checks what a music web app can do inside Claude: play sound after a tap, load audio files, start workers and audio worklets, run WebAssembly, ask Claude for JSON, save a rendered file, and keep data after a reload. Each check shows pass or fail with the error text, and the results can be copied as plain text.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e6e6e3,#0f0f0f);--panel:light-dark(#f5f5f3,#181818);--ink:light-dark(#121212,#ededeb);--muted:light-dark(#66665f,#94948f);--line:light-dark(#d2d2cd,#2c2c2b);--accent:light-dark(#f2460d,#ff5a22);--ok:light-dark(#1d6b3a,#5fcf87);--bad:light-dark(#b3261e,#ff8a80);--focus:light-dark(#0b57d0,#8ab4ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"tnum" 1}
+main{max-width:980px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:28px;line-height:1.1;margin:0 0 6px;letter-spacing:-0.01em}
+p{margin:0 0 12px;max-width:70ch}
+.muted{color:var(--muted)}
+.env{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--muted);margin:10px 0 16px}
+.env b{color:var(--ink);font-weight:600}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--muted);font-weight:600}
+tr:last-child td{border-bottom:0}
+td.name{font-weight:600;width:34%}
+td.name small{display:block;font-weight:400;color:var(--muted);font-size:13px}
+td.status{width:90px;font-weight:700}
+td.status[data-s=pass]{color:var(--ok)}td.status[data-s=fail]{color:var(--bad)}td.status[data-s=running]{color:var(--accent)}td.status[data-s=info]{color:var(--muted)}
+td.detail{font-size:13px;overflow-wrap:anywhere}
+.run{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+button,.file{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 14px;border:1px solid var(--ink);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit;font-weight:600;font-size:14px;cursor:pointer}
+button:hover,.file:hover{background:var(--ink);color:var(--panel)}
+button.primary{background:var(--ink);color:var(--panel)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+.file:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
+.top{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+textarea{width:100%;min-height:180px;margin-top:12px;font:13px/1.4 ui-monospace,Consolas,monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:10px}
+@media(max-width:600px){thead{display:none}tr{display:grid;grid-template-columns:1fr auto;padding:10px 0;border-bottom:1px solid var(--line)}td{border:0;padding:2px 12px}td.name{width:auto}td.status{width:auto;text-align:right}td.detail{grid-column:1/-1}tr:last-child{border-bottom:0}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Platform test bench</h1>
+  <p class="muted">Stage 0 for Sample Flipper. Run each check, then copy the results. Open this page as the owner, as a second signed-in account, and signed out on a phone.</p>
+  <div class="env" id="env"></div>
+  <div class="top">
+    <button class="primary" id="run-all" type="button">Run all quick checks</button>
+    <button id="copy" type="button">Copy results</button>
+  </div>
+  <table>
+    <thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <textarea id="out" readonly hidden aria-label="Results as text"></textarea>
+</main>
+<script type="module" src="lab.js"></script>
+</body>
+</html>
