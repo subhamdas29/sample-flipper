@@ -5,6 +5,7 @@ const PORT = 5179;
 export default defineConfig({
   testDir: 'tests',
   globalSetup: './tests/global-setup.js',
+  testIgnore: 'unit/**',
   timeout: 30_000,
   fullyParallel: true,
   reporter: [['list']],

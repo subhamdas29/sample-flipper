@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fliplab</title>
-<meta name="claude:search" content="Fliplab is a sampler for chopping and flipping sounds without needing music theory. Load a sound or use the demo loop, see it as a waveform split into chops, and play the chops from 16 pads by tap or keyboard. Each pad can be reversed, pitched, panned and set louder or quieter. A clean, hardware-style beat making tool, like an MPC or a chop sampler.">
+<meta name="claude:search" content="Fliplab is a sampler for chopping and flipping sounds without needing music theory. Load a sound or use the demo loop, chop it automatically by hits or beats or into equal parts, see it as a waveform split into chops, and play the chops from 16 pads by tap or keyboard. Each pad can be reversed, pitched, panned and set louder or quieter. A clean, hardware-style beat making tool, like an MPC or a chop sampler.">
 <meta name="color-scheme" content="light dark">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -31,13 +31,16 @@
       <div class="sample-info">
         <strong id="sample-name">Loading</strong>
         <span id="sample-len" class="muted"></span>
+        <span id="sample-tempo" class="muted"></span>
       </div>
       <div class="bar-tools">
-        <div class="seg" role="group" aria-label="Chop into equal parts">
-          <span class="seg-label">Chop into</span>
-          <button type="button" class="seg-btn" data-slices="4">4</button>
-          <button type="button" class="seg-btn" data-slices="8">8</button>
-          <button type="button" class="seg-btn" data-slices="16">16</button>
+        <div class="seg" role="group" aria-label="Chop the sound">
+          <span class="seg-label">Chop</span>
+          <button type="button" class="seg-btn" data-chop="hits" title="One chop per hit">Hits</button>
+          <button type="button" class="seg-btn" data-chop="beats" title="One chop per beat">Beats</button>
+          <button type="button" class="seg-btn" data-chop="4" title="4 equal parts">4</button>
+          <button type="button" class="seg-btn" data-chop="8" title="8 equal parts">8</button>
+          <button type="button" class="seg-btn" data-chop="16" title="16 equal parts">16</button>
         </div>
         <div class="seg" role="group" aria-label="Zoom">
           <button type="button" class="seg-btn icon" id="zoom-out" aria-label="Zoom out">

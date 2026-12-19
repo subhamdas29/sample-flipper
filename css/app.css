@@ -101,6 +101,7 @@ h2.h { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0; }
 .seg-btn:first-child { border-left: 0; }
 .seg-btn:hover { background: var(--accent-soft); }
 .seg-btn[aria-pressed=true] { background: var(--ink); color: var(--panel); }
+.seg-btn[aria-busy=true] { color: var(--muted); cursor: progress; }
 .seg-btn.icon svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linecap: round; }
 .seg-btn:disabled { opacity: 0.4; cursor: default; background: transparent; }
 .seg-out { min-width: 48px; text-align: center; font-size: 13px; font-weight: 600; border-left: 1px solid var(--line); line-height: var(--tap); }

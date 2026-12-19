@@ -8,6 +8,7 @@ export const SAMPLE_RATE = 44100;
 export const MAX_SECONDS = 90;
 export const PAD_COUNT = 16;
 export const SLICE_CHOICES = [4, 8, 16];
+export const CHOP_MODES = ['hits', 'beats', 4, 8, 16];
 export const DEFAULT_SLICES = 16;
 
 // Shortest chop allowed when dragging markers, in seconds.

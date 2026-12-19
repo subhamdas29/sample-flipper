@@ -1,6 +1,6 @@
 // Project state: the loaded sample, its chop points and the 16 pads' settings.
 // Views listen for 'change' events with a `what` detail and redraw what they need.
-import { PAD_COUNT, PAD_DEFAULTS, LIMITS, DEFAULT_SLICES } from './config.js';
+import { PAD_COUNT, PAD_DEFAULTS, LIMITS, DEFAULT_SLICES, CHOP_MODES } from './config.js';
 import { toChops, sanitizePoints } from './audio/chop.js';
 
 const num = (v, [lo, hi], fallback) => {
@@ -29,7 +29,7 @@ export class Project extends EventTarget {
     this.points = [];
     this.pads = Array.from({ length: PAD_COUNT }, freshPad);
     this.selected = 0;
-    this.slices = DEFAULT_SLICES;
+    this.slices = DEFAULT_SLICES; // chop mode: 'hits', 'beats' or a slice count
   }
 
   emit(what) {
@@ -95,7 +95,7 @@ export class Project extends EventTarget {
     if (Array.isArray(saved.pads)) {
       this.pads = Array.from({ length: PAD_COUNT }, (_, i) => sanitizePad(saved.pads[i]));
     }
-    if (Number.isInteger(saved.slices)) this.slices = saved.slices;
+    if (CHOP_MODES.includes(saved.slices)) this.slices = saved.slices;
     if (Number.isInteger(saved.selected) && saved.selected >= 0 && saved.selected < this.points.length - 1) {
       this.selected = saved.selected;
     }

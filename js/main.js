@@ -1,9 +1,10 @@
 // Boots the app: loads the saved project or the demo, then wires the views to the engine.
 import { APP_NAME, PAD_KEYS, SLICE_CHOICES } from './config.js';
+import { analyseBuffer, analysisRanIn } from './audio/analyser.js';
 import { Engine } from './audio/engine.js';
 import { decodeBytes, looksLikeAudio, DecodeError } from './audio/decode.js';
 import { renderDemo, DEMO } from './audio/demo.js';
-import { equalSlices, moveBoundary } from './audio/chop.js';
+import { equalSlices, moveBoundary, pointsFromHits, pointsFromBeats } from './audio/chop.js';
 import { Project } from './state.js';
 import * as store from './store.js';
 import { Waveform, cssColor } from './ui/waveform.js';
@@ -16,6 +17,8 @@ const engine = new Engine();
 const project = new Project();
 let buffer = null;
 let saveEnabled = false;
+// Analysis of the current sample: a promise, replaced whenever the sample changes.
+let analysis = Promise.resolve(null);
 
 document.getElementById('app-name').textContent = APP_NAME;
 
@@ -75,8 +78,8 @@ function render(what) {
   wave.setSelected(project.selected);
   pads.update(project, buffer, cssColor('--pad-wave', $('pads')));
   inspector.update(project.selected, project.pads[project.selected], project.chop(project.selected));
-  document.querySelectorAll('[data-slices]').forEach((b) => {
-    b.setAttribute('aria-pressed', String(Number(b.dataset.slices) === project.slices));
+  document.querySelectorAll('[data-chop]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(chopMode(b) === project.slices));
   });
 }
 project.addEventListener('change', (e) => render(e.detail.what));
@@ -99,16 +102,50 @@ $('wave-scroll').addEventListener('input', (e) => {
 });
 $('stop').addEventListener('click', () => engine.stopAll());
 
-document.querySelectorAll('[data-slices]').forEach((b) => {
-  b.addEventListener('click', () => {
-    const count = Number(b.dataset.slices);
-    if (!buffer || !SLICE_CHOICES.includes(count)) return;
+const chopMode = (b) => (/^\d+$/.test(b.dataset.chop) ? Number(b.dataset.chop) : b.dataset.chop);
+
+/** Chop the current sample by hits, beats or into equal parts. */
+async function chop(mode) {
+  if (!buffer) return;
+  if (SLICE_CHOICES.includes(mode)) {
     // Slice between the current outer markers, so a trimmed sample stays trimmed.
     const a = project.points[0] ?? 0;
     const z = project.points[project.points.length - 1] ?? buffer.duration;
-    project.setPoints(equalSlices(z - a, count).map((p) => p + a), count);
-  });
-});
+    project.setPoints(equalSlices(z - a, mode).map((p) => p + a), mode);
+    return;
+  }
+  const btn = document.querySelector(`[data-chop="${mode}"]`);
+  btn?.setAttribute('aria-busy', 'true');
+  const forBuffer = buffer;
+  let result = null;
+  try {
+    result = await analysis;
+  } catch {
+    result = null;
+  }
+  btn?.removeAttribute('aria-busy');
+  if (forBuffer !== buffer) return; // the sample changed while waiting
+  const opts = { leadLevel: result?.leadLevel ?? 0 };
+  const points = !result ? null : mode === 'hits'
+    ? pointsFromHits(result.hits, buffer.duration, opts)
+    : pointsFromBeats(result.period, result.phase, buffer.duration, opts);
+  if (!points || points.length < 3) {
+    toast(mode === 'hits'
+      ? 'No clear hits found in this sound, so it is chopped into 8 equal parts.'
+      : 'No steady beat found in this sound, so it is chopped into 8 equal parts.');
+    project.setPoints(equalSlices(buffer.duration, 8), 8);
+    return;
+  }
+  project.setPoints(points, mode);
+}
+
+document.querySelectorAll('[data-chop]').forEach((b) => b.addEventListener('click', () => chop(chopMode(b))));
+
+function showTempo(result) {
+  const el = $('sample-tempo');
+  el.textContent = result?.tempo && result.confidence > 0.05 ? `Tempo ${Math.round(result.tempo)}` : '';
+  el.title = result?.tempo ? 'Beats per minute, a rough guess' : '';
+}
 
 window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -148,11 +185,16 @@ function frame() {
 requestAnimationFrame(frame);
 
 // ---------- Loading ----------
-async function useSample(sampleMeta, buf, points) {
+async function useSample(sampleMeta, buf) {
   buffer = buf;
   engine.setSample(buf);
   wave.setBuffer(buf);
-  project.setSample(sampleMeta, points || equalSlices(buf.duration, project.slices));
+  showTempo(null);
+  analysis = analyseBuffer(buf);
+  analysis.then((r) => buf === buffer && showTempo(r), () => {});
+  // Start from equal slices; chop('hits') or a restored project replaces them.
+  const mode = SLICE_CHOICES.includes(project.slices) ? project.slices : 16;
+  project.setSample(sampleMeta, equalSlices(buf.duration, mode), mode);
 }
 
 async function loadFile(file) {
@@ -166,6 +208,8 @@ async function loadFile(file) {
     const bytes = await file.arrayBuffer();
     const { buffer: buf, trimmed, originalSeconds } = await decodeBytes(bytes);
     await useSample({ name: file.name, source: 'upload' }, buf);
+    // A fresh sound is chopped by its hits, which is what most people want first.
+    chop('hits');
     if (trimmed) {
       toast(`That sound is ${Math.round(originalSeconds)} seconds long. The first ${Math.round(buf.duration)} seconds are loaded.`);
     }
@@ -239,4 +283,4 @@ const ready = boot().catch((err) => {
 });
 
 // Handle for tests and debugging in the console.
-window.__app = { engine, project, wave, ready, get buffer() { return buffer; } };
+window.__app = { engine, project, wave, ready, chop, analysisRanIn, get buffer() { return buffer; }, get analysis() { return analysis; } };
