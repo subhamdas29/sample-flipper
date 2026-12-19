@@ -92,18 +92,20 @@ test('dragging a marker moves the chop point and keeps it between its neighbours
   expect(clamped[1]).toBeLessThan(clamped[2]);
 });
 
-test('uploading a WAV replaces the demo and chops it', async ({ page }) => {
+test('uploading a WAV adds it as a new sound and chops it', async ({ page }) => {
   await open(page);
   await page.locator('#file').setInputFiles(fixture('tone.wav'));
   await expect(page.locator('#sample-name')).toHaveText('tone.wav');
+  await expect(page.locator('.sound')).toHaveText(['Demo bass', 'Demo loop', 'tone.wav']);
+  await expect(page.locator('.sound[aria-pressed=true]')).toHaveText('tone.wav');
   const info = await page.evaluate(() => ({
     duration: window.__app.buffer.duration,
     channels: window.__app.buffer.numberOfChannels,
-    chops: window.__app.project.chops.length,
   }));
   expect(info.duration).toBeCloseTo(2, 2);
   expect(info.channels).toBe(2);
-  expect(info.chops).toBe(16);
+  // A steady tone has no hits, so it settles on 8 equal chops.
+  await expect.poll(() => page.evaluate(() => window.__app.project.chops.length)).toBe(8);
 });
 
 test('a sound longer than 90 seconds is cut to 90 with a message', async ({ page }) => {
@@ -187,9 +189,10 @@ test('layout fits the screen, targets are 44px, and there are no emojis', async 
   await open(page);
   const report = await page.evaluate(() => {
     const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-    const small = [...document.querySelectorAll('button, label.btn, input[type=range]:not(.scroll)')]
+    // Song clips are as wide as they sound (zoom makes them wider), so only their height is checked.
+    const small = [...document.querySelectorAll('button, label.btn, input[type=range]:not(.scroll), select, input[type=number]')]
       .filter((el) => el.offsetParent !== null)
-      .map((el) => ({ id: el.id || el.className, h: el.getBoundingClientRect().height, w: el.getBoundingClientRect().width }))
+      .map((el) => ({ id: el.id || el.className, h: el.getBoundingClientRect().height, w: el.classList.contains('clip') ? 99 : el.getBoundingClientRect().width }))
       .filter((r) => r.h < 43.5 || r.w < 43.5);
     const emoji = /[\p{Extended_Pictographic}]/u.test(document.body.innerText);
     return { overflow, small, emoji };
