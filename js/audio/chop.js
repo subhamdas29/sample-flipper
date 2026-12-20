@@ -42,3 +42,41 @@ export function sanitizePoints(points, duration) {
   }
   return out;
 }
+
+/**
+ * Boundaries from detected hits. Keeps at most `max` chops: when there are more hits,
+ * the strongest win. The quiet lead-in before the first hit is dropped unless it holds sound.
+ * @param {{time:number,strength:number}[]} hits
+ */
+export function pointsFromHits(hits, duration, { max = 16, leadLevel = 0 } = {}) {
+  const usable = hits.filter((h) => h.time < duration - MIN_CHOP);
+  if (!usable.length) return null;
+  const keepLead = usable[0].time > MIN_CHOP * 2 && leadLevel > 0.1;
+  const room = keepLead ? max - 1 : max;
+  const chosen = usable.length > room
+    ? [...usable].sort((a, b) => b.strength - a.strength).slice(0, room).sort((a, b) => a.time - b.time)
+    : usable;
+  const points = chosen.map((h) => h.time);
+  if (keepLead) points.unshift(0);
+  else if (points[0] < MIN_CHOP * 2) points[0] = 0;
+  points.push(duration);
+  return points;
+}
+
+/**
+ * Boundaries on a beat grid. Picks beats, half beats or two-beat steps so there are
+ * between 4 and `max` chops.
+ */
+export function pointsFromBeats(period, phase, duration, { max = 16, leadLevel = 0 } = {}) {
+  if (!(period > 0)) return null;
+  let unit = period;
+  const span = duration - phase;
+  while (span / unit > max) unit *= 2;
+  while (span / unit < 4 && unit / 2 >= 0.06) unit /= 2;
+  const points = [];
+  if (phase > MIN_CHOP * 2 && leadLevel > 0.1) points.push(0);
+  let start = phase < MIN_CHOP * 2 ? 0 : phase;
+  for (let t = start; t < duration - MIN_CHOP && points.length < max; t += unit) points.push(t);
+  points.push(duration);
+  return points.length >= 2 ? points : null;
+}

@@ -1,5 +1,6 @@
-// Audio engine: one AudioContext, a master bus, and one voice per pad.
-// Raw Web Audio for the lowest latency between a tap and sound.
+// Audio engine: one AudioContext, a master bus, the loaded sounds, and one voice per pad.
+// Raw Web Audio for the lowest latency between a tap and sound. The song player schedules
+// its clips through playAt() into per-track buses.
 import { EDGE_FADE, LIMITS } from '../config.js';
 import { reverseBuffer } from './decode.js';
 
@@ -8,11 +9,29 @@ const clamp = (v, [lo, hi]) => Math.min(hi, Math.max(lo, Number.isFinite(+v) ? +
 /** Playback rate for a pitch in steps (tape-style: speed and pitch move together). */
 export const rateForPitch = (steps) => 2 ** (clamp(steps, LIMITS.pitch) / 12);
 
+/** A loaded sound. The reversed copy is made the first time something needs it. */
+export class Sound {
+  constructor(buffer) {
+    this.forward = buffer;
+    this._reversed = null;
+  }
+
+  get reversed() {
+    if (!this._reversed) this._reversed = reverseBuffer(this.forward);
+    return this._reversed;
+  }
+}
+
+/** Seconds a chop lasts when played with these settings. */
+export const voiceSeconds = (chop, settings) => Math.max(0, chop.end - chop.start) / rateForPitch(settings.pitch);
+
 /**
  * Wire one voice into `dest` on any BaseAudioContext. Shared by live play and offline render.
+ * @param {Sound} sound
  * @returns {{src: AudioBufferSourceNode, gain: GainNode, endsAt: number}}
  */
-function buildVoice(ctx, dest, forward, reversed, chop, settings, when) {
+export function buildVoice(ctx, dest, sound, chop, settings, when) {
+  const forward = sound.forward;
   const reverse = !!settings.reverse;
   const rate = rateForPitch(settings.pitch);
   const volume = clamp(settings.volume, LIMITS.volume);
@@ -24,7 +43,7 @@ function buildVoice(ctx, dest, forward, reversed, chop, settings, when) {
   const fade = Math.min(EDGE_FADE, realLength / 4);
 
   const src = ctx.createBufferSource();
-  src.buffer = reverse ? reversed : forward;
+  src.buffer = reverse ? sound.reversed : forward;
   src.playbackRate.value = rate;
 
   const gain = ctx.createGain();
@@ -48,8 +67,8 @@ export class Engine extends EventTarget {
     this.ctx = null;
     this.master = null;
     this.analyser = null;
-    this.buffer = null;
-    this.reversed = null;
+    this.sounds = new Map(); // id -> Sound
+    this.activeId = null;
     this.voices = new Map();
     this.playCount = 0; // read by tests
   }
@@ -82,19 +101,34 @@ export class Engine extends EventTarget {
     return this.ctx;
   }
 
-  setSample(buffer) {
-    this.stopAll();
-    this.buffer = buffer;
-    this.reversed = reverseBuffer(buffer);
+  addSound(id, buffer) {
+    this.sounds.set(id, new Sound(buffer));
   }
 
-  /** Play a chop on pad `index`. Retriggering a pad cuts its previous voice (choke). */
+  removeSound(id) {
+    this.stopAll();
+    this.sounds.delete(id);
+  }
+
+  /** The sound the pads play. */
+  setActive(id) {
+    if (id === this.activeId) return;
+    this.stopAll();
+    this.activeId = id;
+  }
+
+  get buffer() {
+    return this.sounds.get(this.activeId)?.forward || null;
+  }
+
+  /** Play a chop of the active sound on pad `index`. Retriggering a pad cuts its previous voice (choke). */
   play(index, chop, settings) {
-    if (!this.buffer || !chop || chop.end - chop.start <= 0) return null;
+    const sound = this.sounds.get(this.activeId);
+    if (!sound || !chop || chop.end - chop.start <= 0) return null;
     const ctx = this.unlock();
     this.stop(index, 0.004);
     const when = ctx.currentTime + 0.001;
-    const voice = buildVoice(ctx, this.master, this.buffer, this.reversed, chop, settings, when);
+    const voice = buildVoice(ctx, this.master, sound, chop, settings, when);
     const info = {
       ...voice,
       index,
@@ -158,13 +192,25 @@ export class Engine extends EventTarget {
     return peak;
   }
 
+  /**
+   * Schedule a chop of any sound at `when` into `dest` (default: master). No choke.
+   * Used by the song player and to audition clips.
+   */
+  playAt(soundId, chop, settings, when, dest = this.master) {
+    const sound = this.sounds.get(soundId);
+    if (!sound || !chop || chop.end - chop.start <= 0 || !this.ctx) return null;
+    this.playCount++;
+    return buildVoice(this.ctx, dest, sound, chop, settings, when);
+  }
+
   /** Render one chop with its settings offline. Used by tests now and by export later. */
-  async renderChop(chop, settings, sampleRate = this.buffer?.sampleRate || 44100) {
-    if (!this.buffer) throw new Error('No sample loaded');
-    const seconds = (chop.end - chop.start) / rateForPitch(settings.pitch);
-    const frames = Math.max(1, Math.ceil(seconds * sampleRate));
+  async renderChop(chop, settings, soundId = this.activeId) {
+    const sound = this.sounds.get(soundId);
+    if (!sound) throw new Error('No sample loaded');
+    const sampleRate = sound.forward.sampleRate;
+    const frames = Math.max(1, Math.ceil(voiceSeconds(chop, settings) * sampleRate));
     const ctx = new OfflineAudioContext(2, frames, sampleRate);
-    buildVoice(ctx, ctx.destination, this.buffer, this.reversed, chop, settings, 0);
+    buildVoice(ctx, ctx.destination, sound, chop, settings, 0);
     return ctx.startRendering();
   }
 }

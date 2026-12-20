@@ -6,19 +6,20 @@ Working notes for Claude (and anyone else) building this project. Keep this file
 
 A music app that runs as a Claude artifact (a sandboxed web page on claude.ai), for people who love making music but don't know music theory. Upload any sound, chop it, flip it (reverse, pitch, speed, filters, stutter) and rebuild it into a new loop. Later stages add drums, effects and a melody.
 
-- Working name in code: `sample-flipper`. The public name is undecided. The display name lives in one place: `js/config.js` (`APP_NAME`) plus the `<title>` and `claude:search` meta in `index.html`. Change those three to rename.
+- Name: Fliplab (chosen by Subham on 2026-12-20). The display name lives in `js/config.js` (`APP_NAME`) plus the `<title>`, the `claude:search` meta and the `#app-name` text in `index.html`. Change all four to rename.
+- The code slug stays `sample-flipper` (repo, folder, `APP_SLUG`). `APP_SLUG` names the IndexedDB database, so changing it would lose saved projects.
 - Owner: Subham. Full plan: Notion page "Sample flipper music app - full plan" (https://app.notion.com/p/43bf3de6ad0c81a88d3acbb417332521).
 
 ## Stages
 
-0. Test build of risky platform parts (`lab/`) - built and passing locally; in-viewer run by Subham pending, see `docs/stage-0-results.md`.
-1. Sample flipper (ship first) - in progress. Foundation done: audio engine, upload, waveform, 16 pads.
+0. Test build of risky platform parts (`lab/`) - passing locally and as owner in the Claude Android app; second-account and signed-out runs pending, see `docs/stage-0-results.md`.
+1. Sample flipper (ship first) - in progress. Done: audio engine, upload, waveform, 16 pads, auto-chop by hits and beats, several sounds per project, song timeline (tracks of clips played together).
 2. Drums and effects.
 3. Piano roll without theory.
 4. Polish and launch.
 5. Sound lab.
 
-Stage 1 remaining, in order: auto-chop by hits and beats (Web Worker), per-pad speed/trim/fade/loop and time-stretch (Tone.js GrainPlayer), pattern lane (1 to 4 bars, tempo, swing), whole-flip tools (filter sweep, stutter, half/double time, tape stop), "Flip it" with Claude plus random fallback, export (zip holding a WAV, MP3 later), "Copy project" code, phone testing, publish.
+Stage 1 remaining, in order: per-pad speed/trim/fade/loop and time-stretch (Tone.js GrainPlayer, so whole-sound clips can follow the song tempo), song view growth (swing, clip trim, copy/paste and duplicate, track rename and volume, loop a range; the old 1 to 4 bar pattern lane is folded into this), whole-flip tools (filter sweep, stutter, half/double time, tape stop), "Flip it" with Claude plus random fallback, export (zip holding a WAV, MP3 later), "Copy project" code, phone testing, publish.
 
 ## Hard platform rules
 
@@ -38,7 +39,7 @@ Stage 1 remaining, in order: auto-chop by hits and beats (Web Worker), per-pad s
 - No emojis anywhere: UI, copy, code comments, commits, docs. `npm run check` enforces this.
 - No AI-template looks: no purple gradients, glassmorphism, glows, hero sections, cards with accent bars, monospace eyebrows.
 - No music theory words in the UI (no key names, chord symbols, "BPM" as a main label, "semitone", "scale", "octave"). Use plain words: "higher/lower", "faster/slower", "steps". `npm run check` scans `index.html` and `js/ui/` for a banned list.
-- 44px minimum touch targets. Works at 360px wide and on desktop. Visible focus. Respects `prefers-reduced-motion`.
+- 44px minimum touch targets. Works at 360px wide and on desktop. One exception: song clips are as wide as they sound (they are 45px tall, and zoom makes them wider). Visible focus. Respects `prefers-reduced-motion`.
 - Pads must feel instant: trigger on `pointerdown`, not `click`; visual feedback in the same frame.
 
 ## Structure
@@ -48,22 +49,29 @@ index.html              App shell (Stage 1)
 css/app.css             All app styles, tokens at the top
 js/config.js            APP_NAME, limits, key map, defaults
 js/main.js              Boots the app, wires UI to the engine and state
-js/state.js             Project state (sample, chops, pads) and change events
+js/state.js             Project state: sounds (each with chops and 16 pads), song (tracks of clips), brush; change events
 js/store.js             IndexedDB auto-save, all calls guarded
 js/audio/engine.js      AudioContext, master bus, pad voices, offline render
 js/audio/decode.js      File to AudioBuffer, 90 s cap, mono/stereo handling
-js/audio/demo.js        Code-made demo loop (CC0, no files)
-js/audio/chop.js        Chop point helpers (equal slices now, hits/beats next)
+js/audio/demo.js        Code-made demo loop and demo bass (CC0, no files)
+js/audio/song.js        Song player (look-ahead scheduler, per-track buses) and offline song render
+js/audio/chop.js        Chop points: equal slices, from hits, from a beat grid
+js/audio/analysis.js    Hit detection (spectral flux), tempo, beat grid. Pure, runs in worker or Node
+js/audio/analysis.worker.js  Worker wrapper for analysis.js
+js/audio/analyser.js    Worker client with main-thread fallback
 js/audio/wav.js         WAV encoder (16-bit PCM)
 js/ui/waveform.js       Canvas waveform: zoom, scroll, draggable chop markers
 js/ui/pads.js           16-pad grid, keyboard map, per-pad mini waveforms
 js/ui/inspector.js      Selected pad controls (reverse, pitch, volume, pan)
+js/ui/sounds.js         Row of the project's sounds, pick and remove (two taps)
+js/ui/timeline.js       Song view: tracks, clips, place by tap, drag to move, keyboard, playhead
 lab/                    Stage 0 platform test page (throwaway, publishable on its own)
 sounds/CREDITS.md       Licence and source of every shipped sound
 scripts/serve.mjs       Zero-dependency static server
 scripts/check.mjs       Repo checks: no emojis, allowed CDNs only, no theory words
 scripts/make-fixtures.mjs  Writes test WAV files into tests/fixtures
 tests/                  Playwright specs
+tests/unit/             Node unit tests (node --test), analysis accuracy on synthetic drum loops
 docs/                   Stage results, screenshots
 ```
 
@@ -74,15 +82,24 @@ npm install                  # dev tooling only (Playwright)
 npx playwright install chromium
 npm run serve                # http://127.0.0.1:5173/  (lab at /lab/)
 npm run check                # repo rules
-npm test                     # check + all Playwright tests
+npm run test:unit            # analysis accuracy, Node only, no browser
+npm test                     # check + unit + all Playwright tests
 npm run screenshots          # refresh docs/screenshots at 390x844 and 1440x900
 ```
+
+In a Claude Code cloud container the preinstalled Chromium does not match the pinned Playwright. Run with a git-ignored local config that sets `launchOptions.executablePath: '/opt/pw-browsers/chromium'` (for example `pw.local.config.mjs`, excluded in `.git/info/exclude`). The lab test needs cdnjs, which those containers block.
 
 ## Git workflow
 
 - `main` is protected by habit: work on a branch, open a PR, Subham merges.
 - Small commits with plain imperative messages, no emojis, no attribution lines.
 - Repo: private GitHub repo `subhamdas29/sample-flipper`. Nothing is published publicly. Artifacts are published private to the owner only.
+- Stacked PRs: each stage branch is based on the previous one and its PR targets that branch, so GitHub retargets it to `main` when the earlier one merges.
+
+## Artifacts (private to Subham)
+
+- App: "Fliplab", slug `1c3e0ce6-8541-4633-acd6-268972ef85ab`, https://claude.ai/artifact/4VGv9tksJW9LrbBqAg3dra . Republish the shipped files (index.html, css/, js/, sounds/) to this same slug after each stage, with `publish_files` and the live version as base_version. Keep paths identical to the repo.
+- Stage 0 test bench: slug `b8b0e673-50f3-4f35-ae63-9079dde052c1`, https://claude.ai/artifact/Pomqy6K5BJ3iKXFE7aYxme
 
 ## Decisions log
 
@@ -99,6 +116,24 @@ Newest last. Add a line whenever a technical or design choice is made.
 - 2026-12-20: Sliders (native range inputs, styled) instead of rotary knobs for per-pad controls: better on touch, keyboard accessible for free. Revisit knobs in Stage 2 for effects.
 - 2026-12-20: Type is Inter (Google Fonts) with tabular numbers for readouts; system-ui fallback. Accent is signal orange on neutral grey, in the spirit of hardware samplers.
 - 2026-12-20: Dev server is a 60-line Node script, not a package, to keep devDependencies to Playwright only.
-- 2026-12-20: Export format changes from WAV to a .zip holding the WAV, because the downloads capability refuses .wav (allowlist in contract 0.2.111). MP3 via lamejs later. Confirm in the Stage 0 viewer run.
+- 2026-12-20: Export format changes from WAV to a .zip holding the WAV, because the downloads capability refuses .wav (allowlist in contract 0.2.111). MP3 via lamejs later. Confirmed in the viewer: .wav fails with rejected_extension, .zip saves.
 - 2026-12-20: The Stage 0 lab is self-contained (own tiny WAV and ZIP writers) so it can be created as its own artifact without the app's files.
 - 2026-12-20: Test fixtures are generated by `scripts/make-fixtures.mjs` in Playwright's global setup rather than committed (the 95 s fixture is 4 MB).
+- 2026-12-20: App named Fliplab. Display name changed; code slug and IndexedDB name kept as `sample-flipper` so saved projects still load.
+- 2026-12-20: Stage 0 owner run on Android (Claude app) passed everything except the expected .wav refusal: AudioWorklet and WebAssembly work, so SoundTouch in a worklet is an option for cleaner time-stretch later.
+- 2026-12-20: Hit detection is spectral flux on a half-rate, Blackman-Harris, 512-point FFT (23 ms window, 5.8 ms hop), two frames per complex FFT. Hit times are refined on a full-rate first-difference envelope (sharpest rise, then walk back). 90 s of audio analyses in about 1.7 s in Node.
+- 2026-12-20: The onset curve keeps its raw scale; peaks need an absolute floor (12 raw units at default sensitivity). Normalising alone turned steady tones into dozens of hits. Measured: steady tones peak near 2, the weakest real hits in the test loops near 450.
+- 2026-12-20: Tempo: autocorrelation of the onset curve with beat, two-beat and bar lags, a prior around 115, then a grid-fit check of related tempos (2/3, 3/4, 4/3, 3/2, half, double). Fixes the 4/3 and 2/3 mix-ups a syncopated kick causes. 30 of 30 synthetic loops within 2 percent, hits 30 of 30 within 20 ms.
+- 2026-12-20: A fresh upload is chopped by hits automatically. The demo stays on 16 equal slices. Hits or beats that find nothing fall back to 8 equal parts with a message.
+- 2026-12-20: Tempo is shown as "Tempo 92" with a tooltip, not "BPM", following the no-theory-words rule.
+- 2026-12-19: Several sounds per project and a song timeline come before the pattern lane, from Subham's feedback (one sample only, chops could not be played together as a song). The planned 1 to 4 bar pattern lane grows into this arrangement view rather than being built separately.
+- 2026-12-19: Each sound keeps its own chop points, chop mode, 16 pads and selected pad. The waveform, pads and inspector edit the active sound; `project.points`, `pads` and friends read from it, so sampler code did not change.
+- 2026-12-19: A clip is a reference, not a copy: {sound, pad, step}, pad -1 meaning the whole sound between its outer markers. Clips follow their pad's live settings and chops, like FL Studio pattern clips. A clip whose pad no longer exists after a re-chop stays, drawn dashed and silent.
+- 2026-12-19: Song grid is 16 steps to a bar; length 1, 2, 4, 8 or 16 bars; tempo 60 to 180, default 92 (the demo's). Clips sound for their full length and overlap freely, on one track or across tracks. Up to 8 tracks, 4 to start.
+- 2026-12-19: Song playback uses a look-ahead scheduler (25 ms timer, 120 ms horizon) on the audio clock, with one gain bus per track so mute also silences clips already sounding. Tempo changes mid-play keep the playhead in place. The same clips render offline in `renderSong`, which export will use.
+- 2026-12-19: Song view is DOM, not canvas: clips are real buttons (focus, keyboard, screen readers) with a mini waveform each. Tap an empty spot to place the brush, drag to move (pointer capture on the rows), arrows and Delete on a focused clip, Space plays the song. Lanes pan on touch; clips set `touch-action: none` so dragging them does not scroll.
+- 2026-12-19: What a tap places (the brush) is the last played pad, or any pad or whole sound picked in the Place menu (a native select, grouped by sound).
+- 2026-12-19: Limits: 8 sounds and 300 s of sound per project, to keep decoded audio near 100 MB on phones. Reversed copies are made on first use instead of at load.
+- 2026-12-19: A first visit opens with two code-made sounds (Demo loop, Demo bass) and a 4-bar starter song that stacks them, so the timeline makes sense before anything is uploaded. Save format is v2 (sounds, song, brush; audio under `audio:<id>`); v1 saves are upgraded on load.
+- 2026-12-19: Removing a sound asks for a second tap (no confirm dialogs in artifacts) and removes its clips. The last sound cannot be removed.
+- 2026-12-19: On phones the song panel sits between the pads and the pad controls, since it is used more than the controls.

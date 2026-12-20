@@ -3,6 +3,7 @@
 import { SAMPLE_RATE } from '../config.js';
 
 export const DEMO = Object.freeze({ name: 'Demo loop', tempo: 92, bars: 2 });
+export const DEMO_BASS = Object.freeze({ name: 'Demo bass', tempo: 92, bars: 2 });
 
 // Small seeded random, so the demo (and the tests that use it) are identical on every load.
 function rng(seed) {
@@ -167,3 +168,56 @@ export async function renderDemo() {
 
   return ctx.startRendering();
 }
+
+function bassNote(ctx, out, t, freq, length) {
+  const saw = ctx.createOscillator();
+  const sub = ctx.createOscillator();
+  saw.type = 'sawtooth';
+  sub.type = 'sine';
+  saw.frequency.value = freq;
+  sub.frequency.value = freq / 2;
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.Q.value = 6;
+  lp.frequency.setValueAtTime(1600, t);
+  lp.frequency.exponentialRampToValueAtTime(220, t + Math.min(0.25, length));
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(0.32, t + 0.006);
+  g.gain.setValueAtTime(0.32, t + length * 0.7);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + length);
+  const sg = ctx.createGain();
+  sg.gain.value = 0.9;
+  saw.connect(lp).connect(g);
+  sub.connect(sg).connect(g);
+  g.connect(out);
+  saw.start(t);
+  sub.start(t);
+  saw.stop(t + length + 0.02);
+  sub.stop(t + length + 0.02);
+}
+
+/** A 2-bar bass line at the demo loop's speed, so the two line up in the song from the start. */
+export async function renderDemoBass() {
+  const beat = 60 / DEMO_BASS.tempo;
+  const step = beat / 2;
+  const seconds = DEMO_BASS.bars * 4 * beat;
+  const ctx = new OfflineAudioContext(2, Math.round(seconds * SAMPLE_RATE), SAMPLE_RATE);
+  const bus = ctx.createDynamicsCompressor();
+  bus.threshold.value = -12;
+  bus.ratio.value = 4;
+  bus.connect(ctx.destination);
+  // [eighth, frequency, length in eighths]: follows the demo loop's two halves.
+  const line = [
+    [0, 110, 1.5], [3, 110, 0.8], [4, 130.81, 1], [6, 146.83, 1.5],
+    [8, 98, 1.5], [10, 98, 0.8], [11, 116.54, 1], [13, 130.81, 0.8], [14, 146.83, 1.5],
+  ];
+  for (const [s, f, len] of line) bassNote(ctx, bus, s * step, f, len * step);
+  return ctx.startRendering();
+}
+
+/** Code-made sounds, by the `demo` key saved with each one. */
+export const DEMO_SOUNDS = Object.freeze({
+  loop: { id: 'demo-loop', name: DEMO.name, render: renderDemo, slices: 16 },
+  bass: { id: 'demo-bass', name: DEMO_BASS.name, render: renderDemoBass, slices: 8 },
+});
