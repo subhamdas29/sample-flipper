@@ -43,7 +43,8 @@ export class SoundList {
     this.last = project;
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const items = project.sounds.map((s) => `<button type="button" class="sound" data-sound="${s.id}"
-      aria-pressed="${s.id === project.activeId}" title="${esc(s.name)}">${esc(s.name)}</button>`).join('');
+      aria-pressed="${s.id === project.activeId}" ${s.missing ? 'data-missing' : ''}
+      title="${esc(s.name)}${s.missing ? '. Its file is not on this device, add it again.' : ''}">${esc(s.name)}</button>`).join('');
     const canRemove = project.sounds.length > 1;
     this.root.innerHTML = `<div class="sound-row" role="group" aria-label="Sounds in this project">${items}</div>
       <button type="button" class="btn quiet sound-remove" data-remove="${project.activeId}" ${canRemove ? '' : 'disabled'}
