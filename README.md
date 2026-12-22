@@ -9,7 +9,7 @@ Upload any sound, chop it onto 16 pads, flip it (reverse, pitch, speed, filters,
 - Stage 2, drums and effects: done. A step drum machine with kits and ready-made beats, 66 starter sounds, 14 effects that chain on any part, effects made from a description, layered pads, and pads or whole songs turned into new sounds.
 - Stage 3, melodies: done. A note grid where every note fits, six moods, stacks of notes under one tap, matching the notes to your sample, and tunes written by Claude or by chance.
 - Stage 4, polish: done. Three first steps, small app sounds, MP3 export, keyboard guide.
-- Next: sound lab.
+- Stage 5, sound lab: done. Seven tools that turn any sound into a new one: clouds, tiny loops, wave sweeps, a talking synth, scratching, taking one sound away from another, and drums from found sounds.
 
 ## Run it locally
 

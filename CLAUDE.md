@@ -17,7 +17,7 @@ A music app that runs as a Claude artifact (a sandboxed web page on claude.ai), 
 2. Drums and effects - done: drum machine, drum synths, kits and beats, starter sounds, effect chains on any part, Describe it, layered pads, pads and songs turned into new sounds.
 3. Piano roll without theory - done: three lines of notes, moods, fitting notes only, stacks, Match my sample, tunes written by Claude or by chance.
 4. Polish - done: first-visit steps, app sounds, MP3 export, keyboard guide, silent-mode tip. Launch (sharing the link) is up to Subham.
-5. Sound lab.
+5. Sound lab - done: cloud, tiny loop, wave sweep, talking synth, scratch, take away, found sound. Results are kept as new sounds.
 
 Each stage has its own branch and pull request. Real-device checks (iPhone, a second account, signed out) are still to do by hand.
 
@@ -71,6 +71,13 @@ js/audio/pack.js        Starter sounds: beats, tunes and hits, rendered on deman
 js/audio/beat.js        Plays drum rows: rolls, hat choke, sliding 808
 js/audio/notes.js       Plays melody notes from instruments or your own chop
 js/audio/key.js         Best guess at the notes a sound is built from. Pure, runs in Node
+js/lab.js               The 7 sound lab tools as data: controls, ready-made scratches, cleaning
+js/audio/lab.js         The sound lab tools as pure functions. Runs in a worker or Node
+js/audio/lab.worker.js  Worker wrapper for lab.js
+js/audio/labrun.js      Worker client with main-thread fallback
+js/audio/scratch.js     Needle on a record; shared by the live worklet and the offline render
+js/audio/scratch.worklet.js  Live scratching on the audio thread
+js/audio/turntable.js   Loads the scratch worklet and drives it from a drag
 js/audio/fx.js          Builds a chain of effects from its settings; shared by live and offline
 js/audio/swell.js       "Swell into it": backwards echo that rises into the sound
 js/audio/features.js    Plain description of each chop (length, loudness, brightness) for Flip it
@@ -94,6 +101,7 @@ js/ui/beatbox.js        Drum machine view: step grid, step editor, row settings
 js/ui/roll.js           Melody view: note grid, stacks, moods, writing
 js/ui/rack.js           Effects view: what they are on, the chain, Describe it, saved chains
 js/ui/welcome.js        First visit: Pick a sound, Flip it, Add drums
+js/ui/labbox.js         Sound lab view: tools, sliders, scratching, keeping results
 js/ui/packbox.js        Starter sounds dialog
 js/ui/waveform.js       Canvas waveform: zoom, scroll, draggable chop markers
 js/ui/pads.js           16-pad grid, keyboard map, per-pad mini waveforms
@@ -201,3 +209,8 @@ Newest last. Add a line whenever a technical or design choice is made.
 - 2026-12-22: The first visit shows three buttons that do the real thing (Pick a sound, Flip it, Add drums). They go away when all three are done or on Skip, and never return on that device.
 - 2026-12-22: App sounds are one soft tick on switches and a sweep on a flip. They stay silent while the song plays, go straight to the speakers and can be turned off in Project.
 - 2026-12-22: iPhones get `audioSession.type = 'playback'` where supported, plus one tip about silent mode.
+- 2026-12-22: Sound lab tools are pure functions from audio to audio, run in a worker. The result is an ordinary new sound (stored as WAV), so nothing downstream had to change. Chance is seeded: the same settings always give the same sound.
+- 2026-12-22: Plain names in the lab: Cloud (granular), Tiny loop (micro-sampling), Wave sweep (wavetable), Talking synth (vocoder), Take away (phase inversion), Found sound (foley).
+- 2026-12-22: Take away lines the two sounds up by itself (up to half a second apart, either polarity) and matches their level. With no second sound it removes what both ears share.
+- 2026-12-22: Scratching shows at most 2.5 s of sound under the finger, or a phone-wide swipe would be too fast to hear. Ready-made scratches cover people who cannot drag.
+- 2026-12-22: Tests that render whole songs are split into parts, since tests run side by side but one test does not.
