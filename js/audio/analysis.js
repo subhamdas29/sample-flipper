@@ -36,7 +36,7 @@ function fftTables(n) {
   return t;
 }
 
-function fft(re, im) {
+export function fft(re, im) {
   const n = re.length;
   const { rev, cos, sin } = fftTables(n);
   for (let i = 1; i < n; i++) {

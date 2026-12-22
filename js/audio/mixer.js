@@ -105,6 +105,8 @@ export class Mixer {
     this.tracks = [];
     this.drums = new Channel(this, this.input);
     this.rows = [];
+    this.tune = new Channel(this, this.input);
+    this.parts = []; // lines of the melody part
     this.pads = new Map(); // `${dest}|${sound}|${pad}` -> {chain, sound, pad}
     this.last = {}; // drum voices that cut each other off, by kind
     this.update();
@@ -122,11 +124,13 @@ export class Mixer {
 
   /** Follow the project's levels, mutes and effects. */
   update() {
-    const { song, drums } = this.project;
+    const { song, drums, tune } = this.project;
     if (this.env.clock.tempo !== song.tempo) this.env.clock = { ...this.env.clock, tempo: song.tempo };
     this.follow(this.tracks, song.tracks, this.input);
     this.follow(this.rows, drums.rows, this.drums.input);
     this.drums.update(drums);
+    this.follow(this.parts, tune.parts, this.tune.input);
+    this.tune.update(tune);
     this.master.update(song.fx);
     for (const [key, p] of this.pads) {
       const fx = this.project.sound(p.sound)?.pads[p.pad]?.fx;
@@ -174,6 +178,7 @@ export class Mixer {
   sync(anchor, tempo) {
     this.env.clock = { anchor, tempo };
     for (const c of [this.master, this.drums.chain, ...this.tracks.map((t) => t.chain), ...this.rows.map((r) => r.chain),
+      this.tune.chain, ...this.parts.map((p) => p.chain),
       ...[...this.pads.values()].map((p) => p.chain)]) c.sync();
   }
 

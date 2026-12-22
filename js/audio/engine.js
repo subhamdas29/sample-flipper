@@ -5,6 +5,7 @@ import { Mixer, loadWorklets } from './mixer.js';
 import { Sound, buildVoice, plan, prepareVoice, releaseVoice } from './voice.js';
 import { playPart } from './song.js';
 import { playHit } from './beat.js';
+import { playNote } from './notes.js';
 import { chainTail } from '../effects.js';
 
 export { Sound, voiceSeconds } from './voice.js';
@@ -33,6 +34,13 @@ export class Engine extends EventTarget {
   hit(row, step = { v: 0.9, pitch: 0 }) {
     const ctx = this.unlock();
     return playHit(this.rig, row, step, ctx.currentTime + 0.001);
+  }
+
+  /** Play one note of the melody part now. */
+  note(part, note, stepDur) {
+    const ctx = this.unlock();
+    this.playCount++;
+    return playNote(this.rig, part, note, ctx.currentTime + 0.001, stepDur, true);
   }
 
   get running() {

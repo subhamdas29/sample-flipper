@@ -8,6 +8,8 @@ import { buildVoice, plan, releaseVoice, voiceSeconds } from './voice.js';
 import { Mixer, loadWorklets } from './mixer.js';
 import { playHit } from './beat.js';
 import { hasDrums, drumStep } from '../drums.js';
+import { playNote } from './notes.js';
+import { hasNotes, tuneStep, tuneLength } from '../tune.js';
 import { chainTail } from '../effects.js';
 
 const LOOKAHEAD = 0.12;
@@ -55,7 +57,7 @@ export function playPart({ project, sounds, mixer }, track, clip, when, options 
 /**
  * Schedule everything that starts on one step of the song.
  * @param {{project: import('../state.js').Project, sounds: Map<string, import('./voice.js').Sound>, mixer: Mixer, only?: string|null}} rig
- *   only: 'drums' plays the beat by itself
+ *   only: 'drums' or 'tune' plays that part by itself
  * @param {number} step position in the song
  * @param {number} when audio time of that step on the straight grid
  * @param {(v:object)=>void} onVoice
@@ -68,13 +70,24 @@ export function scheduleStep(rig, step, when, onVoice) {
   const late = swingDelay(project, step);
   const at = (nudge = 0) => Math.max(ctx.currentTime, when + (late + nudge) * dur);
 
-  const beat = only ? step : drumStep(project.drums, step);
+  const beat = only ? (only === 'drums' ? step : -1) : drumStep(project.drums, step);
   if (beat >= 0 && !(offline && project.drums.mute)) {
     project.drums.rows.forEach((row, i) => {
       const s = row.steps[beat];
       if (!s || (row.mute && offline)) return;
       for (let k = 0; k < s.roll; k++) {
         const v = playHit(rig, i, s, at(s.nudge) + (k * dur) / s.roll);
+        if (v) onVoice(v);
+      }
+    });
+  }
+  const { tune } = project;
+  const spot = only ? (only === 'tune' ? step : -1) : tuneStep(tune, step);
+  if (spot >= 0 && !(offline && tune.mute)) {
+    tune.parts.forEach((part, i) => {
+      if (part.mute && offline) return;
+      for (const note of part.notes) {
+        const v = note.s === spot && playNote(rig, i, note, when + late * dur, dur);
         if (v) onVoice(v);
       }
     });
@@ -106,7 +119,7 @@ export class SongPlayer extends EventTarget {
     this.nextStep = 0; // absolute step count, keeps rising across loops
     this.tempo = project.song.tempo;
     this.scheduled = 0; // read by tests
-    this.only = null; // 'drums' while the beat plays by itself
+    this.only = null; // 'drums' or 'tune' while that part plays by itself
 
     project.addEventListener('change', () => {
       if (this.playing && project.song.tempo !== this.tempo) this.retime();
@@ -126,7 +139,9 @@ export class SongPlayer extends EventTarget {
   }
 
   get range() {
-    return this.only ? { from: 0, to: this.project.drums.bars * 16 } : this.project.loopRange;
+    if (this.only === 'drums') return { from: 0, to: this.project.drums.bars * 16 };
+    if (this.only === 'tune') return { from: 0, to: tuneLength(this.project.tune) };
+    return this.project.loopRange;
   }
 
   /** Absolute step count to a position in the song, inside the looped bars if some are chosen. */
@@ -235,11 +250,12 @@ export async function renderSong(project, sounds, { sampleRate = 44100, tail = t
       }
     }
     // Effects and drums ring on; what turns out silent is cut off again below.
-    const { song, drums } = project;
+    const { song, drums, tune } = project;
     const longest = (lists) => Math.max(0, ...lists.map((fx) => chainTail(fx, song.tempo)));
     if (hasDrums(drums) && !drums.mute) end = Math.max(end, length + 2.5);
+    if (hasNotes(tune) && !tune.mute) end = Math.max(end, length + 1);
     end += longest(project.sounds.flatMap((s) => s.pads.map((p) => p.fx)))
-      + longest([...song.tracks.map((t) => t.fx), ...drums.rows.map((r) => [...r.fx, ...drums.fx])]) + chainTail(song.fx, song.tempo);
+      + longest([...song.tracks.map((t) => t.fx), ...drums.rows.map((r) => [...r.fx, ...drums.fx]), ...tune.parts.map((p) => [...p.fx, ...tune.fx])]) + chainTail(song.fx, song.tempo);
     end = Math.min(end, length + MAX_TAIL);
   }
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(end * sampleRate)), sampleRate);
