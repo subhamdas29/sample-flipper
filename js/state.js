@@ -1,6 +1,6 @@
 // Project state: several sounds, each with its own chop points and 16 pads, plus a song
 // made of tracks holding clips. Views listen for 'change' events with a `what` detail
-// ('sample', 'points', 'drag', 'pad', 'select', 'sounds', 'song', 'brush', 'drums', 'fx') and redraw what they need.
+// ('sample', 'points', 'drag', 'pad', 'select', 'sounds', 'song', 'brush', 'drums', 'tune', 'fx') and redraw what they need.
 //
 // The sampler always edits the active sound. `project.points`, `project.pads` and friends
 // read from the active sound, so sampler code does not need to know there are several.
@@ -13,6 +13,7 @@ import { toChops, sanitizePoints, equalSlices } from './audio/chop.js';
 import { plan } from './audio/voice.js';
 import { cleanChain } from './effects.js';
 import { freshDrums, cleanDrums } from './drums.js';
+import { freshTune, cleanTune } from './tune.js';
 
 const num = (v, [lo, hi], fallback) => {
   const n = Number(v);
@@ -82,6 +83,7 @@ export class Project extends EventTarget {
     this.activeId = null;
     this.song = freshSong();
     this.drums = freshDrums();
+    this.tune = freshTune();
     this.brush = { sound: null, pad: 0 }; // what a tap on the song grid places; pad -1 is the whole sound
     this.selectedClip = null;
     this.selectedTrack = null;
@@ -231,6 +233,7 @@ export class Project extends EventTarget {
     this.activeId = null;
     this.song = freshSong();
     this.drums = freshDrums();
+    this.tune = freshTune();
     this.brush = { sound: null, pad: 0 };
     this.selectedClip = null;
     this.selectedTrack = null;
@@ -504,16 +507,24 @@ export class Project extends EventTarget {
     this.emit('drums');
   }
 
+  /** Change the melody part in place; `fn` gets it. */
+  editTune(fn) {
+    fn(this.tune);
+    this.emit('tune');
+  }
+
   // ---------- Effects ----------
 
   /**
-   * What a chain sits on: 'mix', 'drums', 'track:<id>', 'row:<index>' or 'pad:<sound>:<index>'.
+   * What a chain sits on: 'mix', 'drums', 'tune', 'track:<id>', 'row:<index>', 'part:<index>' or 'pad:<sound>:<index>'.
    * Returns the object holding `fx`, or null.
    */
   fxHolder(target) {
     const [kind, id, index] = String(target).split(':');
     if (kind === 'mix') return this.song;
     if (kind === 'drums') return this.drums;
+    if (kind === 'tune') return this.tune;
+    if (kind === 'part') return this.tune.parts[Number(id)] || null;
     if (kind === 'row') return this.drums.rows[Number(id)] || null;
     if (kind === 'track') return this.song.tracks.find((t) => t.id === id) || null;
     if (kind === 'pad') return this.sound(id)?.pads[Number(index)] || null;
@@ -537,6 +548,7 @@ export class Project extends EventTarget {
       active: this.activeId,
       song: this.song,
       drums: this.drums,
+      tune: this.tune,
       brush: this.brush,
     };
   }
@@ -572,6 +584,7 @@ export class Project extends EventTarget {
     this.activeId = sounds.some((s) => s.id === saved.active) ? saved.active : sounds[0].id;
     this.song = sanitizeSong(saved.song, new Set(sounds.map((s) => s.id)));
     this.drums = cleanDrums(saved.drums);
+    this.tune = cleanTune(saved.tune);
     const b = saved.brush;
     this.brush = b && this.sound(b.sound) && Number.isInteger(b.pad) && b.pad >= -1 && b.pad < PAD_COUNT
       ? { sound: b.sound, pad: b.pad }
@@ -583,6 +596,7 @@ export class Project extends EventTarget {
     this.emit('sample');
     this.emit('song');
     this.emit('drums');
+    this.emit('tune');
     this.emit('fx');
     return true;
   }
