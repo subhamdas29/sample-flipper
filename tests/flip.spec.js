@@ -154,38 +154,42 @@ test('undo and redo step through changes, and a removed sound comes back', async
   expect(await page.evaluate(() => window.__app.engine.playCount)).toBe(before + 1);
 });
 
-test('moves change the mix where they are placed and nowhere else', async ({ page }) => {
-  await open(page);
-  const r = await page.evaluate(async () => {
-    const { project, renderSong } = window.__app;
-    const step = 60 / project.song.tempo / 4;
-    const render = async () => (await renderSong({ tail: false })).getChannelData(0);
-    const diff = (a, b, from, to) => {
-      let d = 0;
-      let e = 1e-9;
-      for (let i = Math.floor(from * step * 44100); i < Math.floor(to * step * 44100); i++) { d += (a[i] - b[i]) ** 2; e += a[i] ** 2; }
-      return Math.sqrt(d / e);
-    };
-    const dry = await render();
-    const out = {};
-    for (const type of ['muffle', 'open', 'thin', 'stutter8', 'stutter16', 'stutter32', 'half', 'double', 'tape']) {
-      project.song.moves = [];
-      project.addMove(type, 16);
-      const { len } = project.song.moves[0];
-      const wet = await render();
-      let peak = 0;
-      for (const v of wet) peak = Math.max(peak, Math.abs(v));
-      out[type] = { before: diff(dry, wet, 0, 15.9), during: diff(dry, wet, 17, 16 + len), after: diff(dry, wet, 16 + len + 2, 60), peak };
+// Whole-song renders are slow, so the moves are shared out over tests that run side by side.
+for (const types of [['muffle', 'open', 'thin'], ['stutter8', 'stutter16', 'stutter32'], ['half', 'double', 'tape']]) {
+  test(`moves change the mix where they are placed and nowhere else (${types.join(', ')})`, async ({ page }) => {
+    await open(page);
+    const r = await page.evaluate(async (list) => {
+      const { project, renderSong } = window.__app;
+      const step = 60 / project.song.tempo / 4;
+      const render = async () => (await renderSong({ tail: false })).getChannelData(0);
+      const diff = (a, b, from, to) => {
+        let d = 0;
+        let e = 1e-9;
+        for (let i = Math.floor(from * step * 44100); i < Math.floor(to * step * 44100); i++) { d += (a[i] - b[i]) ** 2; e += a[i] ** 2; }
+        return Math.sqrt(d / e);
+      };
+      const dry = await render();
+      const out = {};
+      for (const type of list) {
+        project.song.moves = [];
+        project.addMove(type, 16);
+        const { len } = project.song.moves[0];
+        const wet = await render();
+        let peak = 0;
+        for (const v of wet) peak = Math.max(peak, Math.abs(v));
+        out[type] = { before: diff(dry, wet, 0, 15.9), during: diff(dry, wet, 17, 16 + len), after: diff(dry, wet, 16 + len + 2, 60), peak };
+      }
+      return out;
+    }, types);
+    expect(Object.keys(r)).toEqual(types);
+    for (const [type, m] of Object.entries(r)) {
+      expect(m.before, `${type} before`).toBeLessThan(0.01);
+      expect(m.during, `${type} during`).toBeGreaterThan(0.15);
+      expect(m.after, `${type} after`).toBeLessThan(0.05);
+      expect(m.peak, `${type} peak`).toBeLessThan(1.3);
     }
-    return out;
   });
-  for (const [type, m] of Object.entries(r)) {
-    expect(m.before, `${type} before`).toBeLessThan(0.01);
-    expect(m.during, `${type} during`).toBeGreaterThan(0.15);
-    expect(m.after, `${type} after`).toBeLessThan(0.05);
-    expect(m.peak, `${type} peak`).toBeLessThan(1.3);
-  }
-});
+}
 
 test('moves are placed on their own row, resized, and held live', async ({ page }) => {
   const errors = await open(page);

@@ -98,7 +98,7 @@ test('when the MP3 maker cannot load, it says so and WAV still works', async ({ 
 
 test('every control has a name, and tabbing shows where you are', async ({ page }) => {
   await open(page);
-  for (const view of ['sample', 'drums', 'melody', 'effects']) {
+  for (const view of ['sample', 'drums', 'melody', 'effects', 'lab']) {
     await page.locator(`.view-tab[data-view="${view}"]`).click();
     const nameless = await page.evaluate(() => [...document.querySelectorAll('button, input, select, textarea, a[href]')]
       .filter((el) => el.checkVisibility())

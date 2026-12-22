@@ -245,10 +245,11 @@ test('reverb rings out past the end of an export, and only as long as it needs',
 
 test('every view fits the screen with 44px targets', async ({ page }) => {
   await open(page);
-  for (const name of ['drums', 'melody', 'effects']) {
+  for (const name of ['drums', 'melody', 'effects', 'lab']) {
     await view(page, name);
     if (name === 'drums') await page.locator('#drum-edit').click();
     else if (name === 'melody') await page.locator('[data-line="1"]').click();
+    else if (name === 'lab') await page.locator('[data-lab="scratch"]').click();
     else for (const t of ['filter', 'delay']) await page.locator('#rack-add').selectOption(t);
     const r = await page.evaluate(() => ({
       over: document.documentElement.scrollWidth - innerWidth,

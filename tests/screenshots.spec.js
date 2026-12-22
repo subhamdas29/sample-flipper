@@ -44,6 +44,12 @@ for (const scheme of ['light', 'dark']) {
     });
     await page.waitForTimeout(150);
     await page.screenshot({ path: `docs/screenshots/${info.project.name}-melody.png`, fullPage: true });
+    await page.evaluate(() => window.__app.showView('lab'));
+    await page.locator('#lab-hear').click();
+    await page.locator('#lab-out').waitFor();
+    await page.locator('#stop').click();
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: `docs/screenshots/${info.project.name}-lab.png`, fullPage: true });
     await page.evaluate(() => window.__app.showView('effects'));
     await page.locator('#rack-chain').selectOption('cLate night');
     await page.evaluate(() => window.scrollTo(0, 0));
