@@ -41,22 +41,32 @@ async function run(mode, fn) {
 export const storageAvailable = () => available;
 
 export async function get(key) {
-  try {
-    return await run('readonly', (s) => s.get(key));
-  } catch {
-    available = false;
-    return undefined;
+  // A second try, so one hiccup does not look like an empty store.
+  for (let tries = 0; tries < 2; tries++) {
+    try {
+      return await run('readonly', (s) => s.get(key));
+    } catch {
+      // Tried again below, then given up on.
+    }
   }
+  available = false;
+  return undefined;
 }
 
-export async function set(key, value) {
-  try {
-    await run('readwrite', (s) => s.put(value, key));
-    return true;
-  } catch {
-    available = false;
-    return false;
-  }
+const writing = new Set(); // writes under way
+const waiting = new Set(); // debounced savers with something to write
+
+/** Write whatever is waiting now, and resolve once everything is stored. */
+export async function flushAll() {
+  for (const save of waiting) save.flush();
+  await Promise.all(writing);
+}
+
+export function set(key, value) {
+  const job = run('readwrite', (s) => s.put(value, key)).then(() => true, () => (available = false));
+  writing.add(job);
+  job.then(() => writing.delete(job));
+  return job;
 }
 
 export async function remove(key) {
@@ -81,10 +91,12 @@ export function debounced(key, getValue, wait = 400) {
   let timer = null;
   const save = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => set(key, getValue()), wait);
+    waiting.add(save);
+    timer = setTimeout(save.flush, wait);
   };
   save.flush = () => {
     clearTimeout(timer);
+    waiting.delete(save);
     return set(key, getValue());
   };
   return save;
