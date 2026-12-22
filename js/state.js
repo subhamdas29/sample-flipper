@@ -1,6 +1,6 @@
 // Project state: several sounds, each with its own chop points and 16 pads, plus a song
 // made of tracks holding clips. Views listen for 'change' events with a `what` detail
-// ('sample', 'points', 'drag', 'pad', 'select', 'sounds', 'song', 'brush') and redraw what they need.
+// ('sample', 'points', 'drag', 'pad', 'select', 'sounds', 'song', 'brush', 'drums', 'fx') and redraw what they need.
 //
 // The sampler always edits the active sound. `project.points`, `project.pads` and friends
 // read from the active sound, so sampler code does not need to know there are several.
@@ -11,6 +11,8 @@ import {
 } from './config.js';
 import { toChops, sanitizePoints, equalSlices } from './audio/chop.js';
 import { plan } from './audio/voice.js';
+import { cleanChain } from './effects.js';
+import { freshDrums, cleanDrums } from './drums.js';
 
 const num = (v, [lo, hi], fallback) => {
   const n = Number(v);
@@ -20,8 +22,14 @@ const num = (v, [lo, hi], fallback) => {
 export const newId = (prefix) => `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
 export function freshPad() {
-  return { ...PAD_DEFAULTS };
+  return { ...PAD_DEFAULTS, layers: [], fx: [] };
 }
+
+// Ids end up in markup, and projects can be pasted in, so only plain ones are kept.
+const plainId = /^[A-Za-z0-9_-]{1,64}$/;
+const cleanId = (v, prefix) => (typeof v === 'string' && plainId.test(v) ? v : newId(prefix));
+
+export const MAX_LAYERS = 3;
 
 export function sanitizePad(p) {
   const d = PAD_DEFAULTS;
@@ -34,21 +42,21 @@ export function sanitizePad(p) {
   for (const k of ['speed', 'trimStart', 'trimEnd', 'fadeIn', 'fadeOut', 'filter', 'volume', 'pan']) {
     out[k] = Math.round(num(p?.[k], LIMITS[k], d[k]) * 1000) / 1000;
   }
+  out.layers = (Array.isArray(p?.layers) ? p.layers : [])
+    .filter((l) => typeof l?.sound === 'string' && plainId.test(l.sound) && Number.isInteger(l.pad) && l.pad >= 0 && l.pad < PAD_COUNT)
+    .slice(0, MAX_LAYERS).map((l) => ({ sound: l.sound, pad: l.pad, volume: num(l.volume, [0, 1], 0.8) }));
+  out.fx = cleanChain(p?.fx);
   // Always leave some of the chop to play.
   if (out.trimStart + out.trimEnd > 0.95) out.trimEnd = Math.max(0, Math.round((0.95 - out.trimStart) * 1000) / 1000);
   return out;
 }
-
-// Ids end up in markup, and projects can be pasted in, so only plain ones are kept.
-const plainId = /^[A-Za-z0-9_-]{1,64}$/;
-const cleanId = (v, prefix) => (typeof v === 'string' && plainId.test(v) ? v : newId(prefix));
 
 const cleanName = (v, fallback) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : fallback);
 
 export const trackName = (i) => `Track ${i + 1}`;
 
 export function freshTrack(i) {
-  return { id: newId('t'), name: trackName(i), mute: false, volume: 1, clips: [] };
+  return { id: newId('t'), name: trackName(i), mute: false, volume: 1, fx: [], clips: [] };
 }
 
 export function freshSong() {
@@ -58,11 +66,12 @@ export function freshSong() {
     swing: 0, // 0..1, how late every second step plays
     loop: null, // [first bar, last bar] to play over and over, or null for the whole song
     moves: [], // {id, type, step, len}
+    fx: [], // effects on the whole mix
     tracks: Array.from({ length: DEFAULT_TRACKS }, (_, i) => freshTrack(i)),
   };
 }
 
-const SOURCES = ['demo', 'upload'];
+const SOURCES = ['demo', 'upload', 'made'];
 const MAX_STEP = BAR_CHOICES[BAR_CHOICES.length - 1] * STEPS_PER_BAR - 1;
 
 export class Project extends EventTarget {
@@ -72,6 +81,7 @@ export class Project extends EventTarget {
     this.sounds = [];
     this.activeId = null;
     this.song = freshSong();
+    this.drums = freshDrums();
     this.brush = { sound: null, pad: 0 }; // what a tap on the song grid places; pad -1 is the whole sound
     this.selectedClip = null;
     this.selectedTrack = null;
@@ -220,6 +230,7 @@ export class Project extends EventTarget {
     this.sounds = [];
     this.activeId = null;
     this.song = freshSong();
+    this.drums = freshDrums();
     this.brush = { sound: null, pad: 0 };
     this.selectedClip = null;
     this.selectedTrack = null;
@@ -485,6 +496,37 @@ export class Project extends EventTarget {
     this.emit('song');
   }
 
+  // ---------- Drums ----------
+
+  /** Change the drums in place; `fn` gets them. */
+  editDrums(fn) {
+    fn(this.drums);
+    this.emit('drums');
+  }
+
+  // ---------- Effects ----------
+
+  /**
+   * What a chain sits on: 'mix', 'drums', 'track:<id>', 'row:<index>' or 'pad:<sound>:<index>'.
+   * Returns the object holding `fx`, or null.
+   */
+  fxHolder(target) {
+    const [kind, id, index] = String(target).split(':');
+    if (kind === 'mix') return this.song;
+    if (kind === 'drums') return this.drums;
+    if (kind === 'row') return this.drums.rows[Number(id)] || null;
+    if (kind === 'track') return this.song.tracks.find((t) => t.id === id) || null;
+    if (kind === 'pad') return this.sound(id)?.pads[Number(index)] || null;
+    return null;
+  }
+
+  setFx(target, list) {
+    const holder = this.fxHolder(target);
+    if (!holder) return;
+    holder.fx = cleanChain(list);
+    this.emit('fx');
+  }
+
   // ---------- Saving ----------
 
   toJSON() {
@@ -494,6 +536,7 @@ export class Project extends EventTarget {
         { id, name, source, ...(demo ? { demo } : {}), tempo, match, ...(missing ? { missing } : {}), duration, points, slices, pads, selected })),
       active: this.activeId,
       song: this.song,
+      drums: this.drums,
       brush: this.brush,
     };
   }
@@ -528,6 +571,7 @@ export class Project extends EventTarget {
     this.sounds = sounds;
     this.activeId = sounds.some((s) => s.id === saved.active) ? saved.active : sounds[0].id;
     this.song = sanitizeSong(saved.song, new Set(sounds.map((s) => s.id)));
+    this.drums = cleanDrums(saved.drums);
     const b = saved.brush;
     this.brush = b && this.sound(b.sound) && Number.isInteger(b.pad) && b.pad >= -1 && b.pad < PAD_COUNT
       ? { sound: b.sound, pad: b.pad }
@@ -538,6 +582,8 @@ export class Project extends EventTarget {
     this.emit('sounds');
     this.emit('sample');
     this.emit('song');
+    this.emit('drums');
+    this.emit('fx');
     return true;
   }
 }
@@ -548,6 +594,7 @@ export function sanitizeSong(raw, soundIds) {
   song.tempo = Math.round(num(raw.tempo, TEMPO_RANGE, song.tempo));
   if (BAR_CHOICES.includes(raw.bars)) song.bars = raw.bars;
   song.swing = num(raw.swing, [0, 1], 0);
+  song.fx = cleanChain(raw.fx);
   const l = raw.loop;
   if (Array.isArray(l) && Number.isInteger(l[0]) && Number.isInteger(l[1]) && l[0] >= 0 && l[0] <= l[1] && l[1] < song.bars) song.loop = [l[0], l[1]];
   if (Array.isArray(raw.moves)) {
@@ -562,6 +609,7 @@ export function sanitizeSong(raw, soundIds) {
       name: cleanName(t?.name, trackName(i)).slice(0, 24),
       mute: t?.mute === true,
       volume: num(t?.volume ?? 1, [0, 1.5], 1),
+      fx: cleanChain(t?.fx),
       clips: (Array.isArray(t?.clips) ? t.clips : [])
         .filter((c) => soundIds.has(c?.sound) && Number.isInteger(c.pad) && c.pad >= -1 && c.pad < PAD_COUNT
           && Number.isInteger(c.step) && c.step >= 0 && c.step <= MAX_STEP)

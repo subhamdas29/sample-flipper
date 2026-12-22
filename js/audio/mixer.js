@@ -1,6 +1,8 @@
 // The mixing desk, the same for live play and offline render:
-// voices -> track -> master in -> moves (worklet, sweep filters) -> master volume -> limiter -> out.
+// voices -> pad effects -> track effects and level -> mix -> moves -> mix effects -> limiter -> out.
+// Drums have a strip per row, then one for all of them.
 import { MOVES } from '../config.js';
+import { Chain } from './fx.js';
 
 const loaded = new WeakMap(); // context -> promise of true/false
 
@@ -35,6 +37,43 @@ export function loadWorklets(ctx) {
 const OPEN = 20000;
 const CLOSED = 10;
 
+/** Effects, then level and pan, then on to `dest`. */
+class Channel {
+  constructor(mixer, dest) {
+    const { ctx } = mixer;
+    this.ctx = ctx;
+    this.chain = new Chain(ctx, mixer.env);
+    this.gain = ctx.createGain();
+    this.gain.gain.value = 0;
+    this.pan = ctx.createStereoPanner();
+    this.chain.output.connect(this.gain).connect(this.pan).connect(dest);
+    this.target = null;
+  }
+
+  get input() {
+    return this.chain.input;
+  }
+
+  update({ volume = 1, pan = 0, mute = false, fx }) {
+    this.chain.update(fx);
+    const target = mute ? 0 : volume;
+    if (this.target === null) {
+      this.gain.gain.value = target;
+      this.pan.pan.value = pan;
+    } else {
+      if (this.target !== target) this.gain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.008);
+      if (this.at !== pan) this.pan.pan.setTargetAtTime(pan, this.ctx.currentTime, 0.008);
+    }
+    this.target = target;
+    this.at = pan;
+  }
+
+  dispose() {
+    this.chain.dispose();
+    this.pan.disconnect();
+  }
+}
+
 export class Mixer {
   /** @param {BaseAudioContext} ctx @param {import('../state.js').Project} project */
   constructor(ctx, project, destination = ctx.destination) {
@@ -57,9 +96,17 @@ export class Mixer {
     limiter.ratio.value = 20;
     limiter.attack.value = 0.002;
     limiter.release.value = 0.08;
+    // Shared by every chain: whether worklets work here, and where the beat is.
+    this.env = { worklets: false, clock: { anchor: ctx.currentTime, tempo: project.song.tempo } };
+    this.master = new Chain(ctx, this.env);
     this.input.connect(this.sweepLow);
-    this.sweepLow.connect(this.sweepHigh).connect(this.level).connect(limiter).connect(destination);
+    this.sweepLow.connect(this.sweepHigh).connect(this.master.input);
+    this.master.output.connect(this.level).connect(limiter).connect(destination);
     this.tracks = [];
+    this.drums = new Channel(this, this.input);
+    this.rows = [];
+    this.pads = new Map(); // `${dest}|${sound}|${pad}` -> {chain, sound, pad}
+    this.last = {}; // drum voices that cut each other off, by kind
     this.update();
   }
 
@@ -69,32 +116,65 @@ export class Mixer {
     this.moves = new AudioWorkletNode(this.ctx, 'fliplab-moves', { outputChannelCount: [2] });
     this.input.disconnect();
     this.input.connect(this.moves).connect(this.sweepLow);
+    this.env.worklets = true;
+    this.update();
   }
 
-  /** Follow the project: one bus per track, with its volume and mute. */
+  /** Follow the project's levels, mutes and effects. */
   update() {
-    const { ctx } = this;
-    const tracks = this.project.song.tracks;
-    while (this.tracks.length < tracks.length) {
-      const g = ctx.createGain();
-      g.gain.value = 0;
-      g.connect(this.input);
-      this.tracks.push({ gain: g, fresh: true });
+    const { song, drums } = this.project;
+    if (this.env.clock.tempo !== song.tempo) this.env.clock = { ...this.env.clock, tempo: song.tempo };
+    this.follow(this.tracks, song.tracks, this.input);
+    this.follow(this.rows, drums.rows, this.drums.input);
+    this.drums.update(drums);
+    this.master.update(song.fx);
+    for (const [key, p] of this.pads) {
+      const fx = this.project.sound(p.sound)?.pads[p.pad]?.fx;
+      if (fx) p.chain.update(fx);
+      else {
+        p.chain.dispose();
+        this.pads.delete(key);
+      }
     }
-    tracks.forEach((t, i) => this.setGain(this.tracks[i], t.mute ? 0 : t.volume));
   }
 
-  setGain(bus, target) {
-    if (bus.target === target) return;
-    if (bus.fresh) {
-      bus.gain.gain.value = target;
-      bus.fresh = false;
-    } else bus.gain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.008);
-    bus.target = target;
+  follow(channels, list, dest) {
+    while (channels.length < list.length) channels.push(new Channel(this, dest));
+    while (channels.length > list.length) channels.pop().dispose();
+    list.forEach((x, i) => channels[i].update(x));
   }
 
+  /** Where a track's voices go; -1 is straight into the mix. */
   track(i) {
-    return this.tracks[i].gain;
+    return i < 0 ? this.input : this.tracks[i].input;
+  }
+
+  /** Where a pad's voices go on track `i`: through the pad's own effects if it has any. */
+  pad(i, sound, pad) {
+    const dest = this.track(i);
+    const fx = this.project.sound(sound)?.pads[pad]?.fx;
+    const key = `${i}|${sound}|${pad}`;
+    let p = this.pads.get(key);
+    if (p && p.dest !== dest) {
+      p.chain.dispose();
+      this.pads.delete(key);
+      p = null;
+    }
+    if (!p && !fx?.length) return dest;
+    if (!p) {
+      p = { chain: new Chain(this.ctx, this.env), sound, pad, dest };
+      p.chain.update(fx);
+      p.chain.output.connect(dest);
+      this.pads.set(key, p);
+    }
+    return p.chain.input;
+  }
+
+  /** Line beat-driven effects up with a bar starting at `anchor` on the audio clock. */
+  sync(anchor, tempo) {
+    this.env.clock = { anchor, tempo };
+    for (const c of [this.master, this.drums.chain, ...this.tracks.map((t) => t.chain), ...this.rows.map((r) => r.chain),
+      ...[...this.pads.values()].map((p) => p.chain)]) c.sync();
   }
 
   /** Time a move from `when`, lasting `seconds`. `stepDur` sets the length of repeats. */

@@ -6,6 +6,9 @@
 // the page is busy.
 import { buildVoice, plan, releaseVoice, voiceSeconds } from './voice.js';
 import { Mixer, loadWorklets } from './mixer.js';
+import { playHit } from './beat.js';
+import { hasDrums, drumStep } from '../drums.js';
+import { chainTail } from '../effects.js';
 
 const LOOKAHEAD = 0.12;
 const TICK_MS = 25;
@@ -26,29 +29,66 @@ export function clipSteps(project, clip) {
 }
 
 /**
+ * Play a pad (or, with pad -1, a whole sound) with its effects and the chops layered on it.
+ * @param {number} track where it goes; -1 is straight into the mix
+ * @returns {object[]} voices, the pad's own first
+ */
+export function playPart({ project, sounds, mixer }, track, clip, when, options = {}) {
+  const chop = project.clipChop(clip);
+  const sound = sounds.get(clip.sound);
+  if (!chop || !sound || chop.end <= chop.start) return [];
+  const settings = project.clipSettings(clip);
+  const dest = clip.pad < 0 ? mixer.track(track) : mixer.pad(track, clip.sound, clip.pad);
+  const main = buildVoice(mixer.ctx, dest, sound, chop, settings, when, options);
+  const voices = [main];
+  for (const l of settings.layers) {
+    const s = project.sound(l.sound);
+    const part = s && project.chop(l.pad, s);
+    if (!part || !sounds.has(l.sound)) continue;
+    const own = s.pads[l.pad];
+    voices.push(buildVoice(mixer.ctx, dest, sounds.get(l.sound), part, { ...own, volume: own.volume * l.volume }, when,
+      { seconds: options.seconds ?? (own.loop ? main.plan.seconds : null) }));
+  }
+  return voices;
+}
+
+/**
  * Schedule everything that starts on one step of the song.
- * @param {{project: import('../state.js').Project, sounds: Map<string, import('./voice.js').Sound>, mixer: Mixer}} rig
+ * @param {{project: import('../state.js').Project, sounds: Map<string, import('./voice.js').Sound>, mixer: Mixer, only?: string|null}} rig
+ *   only: 'drums' plays the beat by itself
  * @param {number} step position in the song
  * @param {number} when audio time of that step on the straight grid
  * @param {(v:object)=>void} onVoice
  */
-export function scheduleStep({ project, sounds, mixer }, step, when, onVoice) {
+export function scheduleStep(rig, step, when, onVoice) {
+  const { project, mixer, only } = rig;
   const { ctx } = mixer;
+  const offline = ctx instanceof OfflineAudioContext;
   const dur = stepSeconds(project.song.tempo);
   const late = swingDelay(project, step);
   const at = (nudge = 0) => Math.max(ctx.currentTime, when + (late + nudge) * dur);
+
+  const beat = only ? step : drumStep(project.drums, step);
+  if (beat >= 0 && !(offline && project.drums.mute)) {
+    project.drums.rows.forEach((row, i) => {
+      const s = row.steps[beat];
+      if (!s || (row.mute && offline)) return;
+      for (let k = 0; k < s.roll; k++) {
+        const v = playHit(rig, i, s, at(s.nudge) + (k * dur) / s.roll);
+        if (v) onVoice(v);
+      }
+    });
+  }
+  if (only) return;
 
   for (const move of project.song.moves) {
     if (move.step === step) mixer.playMove(move.type, Math.max(ctx.currentTime, when), move.len * dur, dur);
   }
   project.song.tracks.forEach((t, i) => {
-    if (t.mute && ctx instanceof OfflineAudioContext) return;
+    if (t.mute && offline) return;
     for (const clip of t.clips) {
       if (clip.step !== step) continue;
-      const chop = project.clipChop(clip);
-      const sound = sounds.get(clip.sound);
-      if (!chop || !sound) continue;
-      onVoice(buildVoice(ctx, mixer.track(i), sound, chop, project.clipSettings(clip), at(clip.nudge), project.clipOptions(clip)));
+      playPart(rig, i, clip, at(clip.nudge), project.clipOptions(clip)).forEach(onVoice);
     }
   });
 }
@@ -66,6 +106,7 @@ export class SongPlayer extends EventTarget {
     this.nextStep = 0; // absolute step count, keeps rising across loops
     this.tempo = project.song.tempo;
     this.scheduled = 0; // read by tests
+    this.only = null; // 'drums' while the beat plays by itself
 
     project.addEventListener('change', () => {
       if (this.playing && project.song.tempo !== this.tempo) this.retime();
@@ -84,9 +125,13 @@ export class SongPlayer extends EventTarget {
     return this.anchorTime + (step - this.anchorStep) * this.stepDur();
   }
 
+  get range() {
+    return this.only ? { from: 0, to: this.project.drums.bars * 16 } : this.project.loopRange;
+  }
+
   /** Absolute step count to a position in the song, inside the looped bars if some are chosen. */
   wrap(abs) {
-    const { from, to } = this.project.loopRange;
+    const { from, to } = this.range;
     return from + (((abs - from) % (to - from)) + (to - from)) % (to - from);
   }
 
@@ -95,19 +140,23 @@ export class SongPlayer extends EventTarget {
     return now < this.anchorTime ? this.anchorStep : this.anchorStep + (now - this.anchorTime) / this.stepDur();
   }
 
-  /** Current position in steps within the song, or null when stopped. */
+  /** Current position in steps within the song (or the beat), or null when stopped. */
   position() {
     if (!this.playing || !this.engine.ctx) return null;
     return this.wrap(this.absNow());
   }
 
-  play(fromStep = this.project.loopRange.from) {
+  /** @param {string|null} [only] play one part by itself */
+  play(only = null) {
     if (this.playing) return;
+    this.only = only;
+    const fromStep = this.range.from;
     const ctx = this.engine.unlock();
     this.tempo = this.project.song.tempo;
     this.anchorStep = fromStep;
     this.nextStep = fromStep;
     this.anchorTime = ctx.currentTime + START_DELAY;
+    this.engine.mixer.sync(this.timeOf(0), this.tempo);
     this.timer = setInterval(() => this.tick(), TICK_MS);
     this.tick();
     this.dispatchEvent(new Event('state'));
@@ -124,9 +173,10 @@ export class SongPlayer extends EventTarget {
     this.dispatchEvent(new Event('state'));
   }
 
-  toggle() {
-    if (this.playing) this.stop();
-    else this.play();
+  toggle(only = null) {
+    const same = this.playing && this.only === only;
+    this.stop();
+    if (!same) this.play(only);
   }
 
   /** Keep the playhead where it is when the tempo changes mid-play. */
@@ -137,6 +187,7 @@ export class SongPlayer extends EventTarget {
     this.tempo = this.project.song.tempo;
     // Steps already scheduled keep their times; scheduling carries on from the next one.
     this.nextStep = Math.max(this.nextStep, Math.ceil(abs));
+    this.engine.mixer.sync(this.timeOf(0), this.tempo);
   }
 
   tick() {
@@ -146,7 +197,7 @@ export class SongPlayer extends EventTarget {
     // playing it all at once.
     const now = Math.floor(this.absNow());
     if (now - this.nextStep > 2) this.nextStep = now;
-    const rig = { project: this.project, sounds, mixer };
+    const rig = { project: this.project, sounds, mixer, only: this.only };
     while (this.timeOf(this.nextStep - EARLY) < ctx.currentTime + LOOKAHEAD) {
       scheduleStep(rig, this.wrap(this.nextStep), this.timeOf(this.nextStep), (v) => {
         this.scheduled++;
@@ -183,6 +234,12 @@ export async function renderSong(project, sounds, { sampleRate = 44100, tail = t
         end = Math.max(end, (clip.step + swingDelay(project, clip.step) + (clip.nudge || 0)) * dur + seconds);
       }
     }
+    // Effects and drums ring on; what turns out silent is cut off again below.
+    const { song, drums } = project;
+    const longest = (lists) => Math.max(0, ...lists.map((fx) => chainTail(fx, song.tempo)));
+    if (hasDrums(drums) && !drums.mute) end = Math.max(end, length + 2.5);
+    end += longest(project.sounds.flatMap((s) => s.pads.map((p) => p.fx)))
+      + longest([...song.tracks.map((t) => t.fx), ...drums.rows.map((r) => [...r.fx, ...drums.fx])]) + chainTail(song.fx, song.tempo);
     end = Math.min(end, length + MAX_TAIL);
   }
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(end * sampleRate)), sampleRate);
@@ -190,5 +247,16 @@ export async function renderSong(project, sounds, { sampleRate = 44100, tail = t
   const mixer = new Mixer(ctx, project);
   if (worklets) mixer.addWorklets();
   for (let step = 0; step < total; step++) scheduleStep({ project, sounds, mixer }, step, step * dur, () => {});
-  return ctx.startRendering();
+  return trimEnd(await ctx.startRendering(), Math.ceil(length * sampleRate));
+}
+
+/** Cut silence off the end, keeping at least `least` samples. */
+function trimEnd(buffer, least) {
+  const chans = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
+  let end = buffer.length;
+  while (end > least && chans.every((d) => Math.abs(d[end - 1]) < 0.0003)) end--;
+  if (end === buffer.length) return buffer;
+  const out = new AudioBuffer({ numberOfChannels: chans.length, length: end, sampleRate: buffer.sampleRate });
+  chans.forEach((d, c) => out.copyToChannel(d.subarray(0, end), c));
+  return out;
 }
