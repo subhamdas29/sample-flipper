@@ -7,8 +7,10 @@
 import {
   PAD_COUNT, PAD_DEFAULTS, LIMITS, DEFAULT_SLICES, CHOP_MODES,
   STEPS_PER_BAR, MAX_TRACKS, DEFAULT_TRACKS, BAR_CHOICES, SONG_DEFAULTS, TEMPO_RANGE, MAX_SOUNDS,
+  MAX_CLIPS_PER_TRACK, MOVES,
 } from './config.js';
 import { toChops, sanitizePoints, equalSlices } from './audio/chop.js';
+import { plan } from './audio/voice.js';
 
 const num = (v, [lo, hi], fallback) => {
   const n = Number(v);
@@ -23,30 +25,44 @@ export function freshPad() {
 
 export function sanitizePad(p) {
   const d = PAD_DEFAULTS;
-  return {
+  const out = {
     reverse: p?.reverse === true,
+    loop: p?.loop === true,
+    keep: p?.keep === true,
     pitch: Math.round(num(p?.pitch, LIMITS.pitch, d.pitch)),
-    volume: num(p?.volume, LIMITS.volume, d.volume),
-    pan: num(p?.pan, LIMITS.pan, d.pan),
   };
+  for (const k of ['speed', 'trimStart', 'trimEnd', 'fadeIn', 'fadeOut', 'filter', 'volume', 'pan']) {
+    out[k] = Math.round(num(p?.[k], LIMITS[k], d[k]) * 1000) / 1000;
+  }
+  // Always leave some of the chop to play.
+  if (out.trimStart + out.trimEnd > 0.95) out.trimEnd = Math.max(0, Math.round((0.95 - out.trimStart) * 1000) / 1000);
+  return out;
 }
+
+// Ids end up in markup, and projects can be pasted in, so only plain ones are kept.
+const plainId = /^[A-Za-z0-9_-]{1,64}$/;
+const cleanId = (v, prefix) => (typeof v === 'string' && plainId.test(v) ? v : newId(prefix));
 
 const cleanName = (v, fallback) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : fallback);
 
 export const trackName = (i) => `Track ${i + 1}`;
 
 export function freshTrack(i) {
-  return { id: newId('t'), name: trackName(i), mute: false, clips: [] };
+  return { id: newId('t'), name: trackName(i), mute: false, volume: 1, clips: [] };
 }
 
 export function freshSong() {
   return {
     tempo: SONG_DEFAULTS.tempo,
     bars: SONG_DEFAULTS.bars,
+    swing: 0, // 0..1, how late every second step plays
+    loop: null, // [first bar, last bar] to play over and over, or null for the whole song
+    moves: [], // {id, type, step, len}
     tracks: Array.from({ length: DEFAULT_TRACKS }, (_, i) => freshTrack(i)),
   };
 }
 
+const SOURCES = ['demo', 'upload'];
 const MAX_STEP = BAR_CHOICES[BAR_CHOICES.length - 1] * STEPS_PER_BAR - 1;
 
 export class Project extends EventTarget {
@@ -58,9 +74,29 @@ export class Project extends EventTarget {
     this.song = freshSong();
     this.brush = { sound: null, pad: 0 }; // what a tap on the song grid places; pad -1 is the whole sound
     this.selectedClip = null;
+    this.selectedTrack = null;
+    this.selectedMove = null;
+    this.held = null; // changes waiting for the end of a batch
+  }
+
+  /** Make several changes at once; views hear about them together at the end. */
+  batch(fn) {
+    if (this.held) return fn();
+    this.held = new Set();
+    try {
+      return fn();
+    } finally {
+      const all = [...this.held];
+      this.held = null;
+      all.forEach((what) => this.emit(what));
+    }
   }
 
   emit(what) {
+    if (this.held) {
+      this.held.add(what);
+      return;
+    }
     this.dispatchEvent(new CustomEvent('change', { detail: { what } }));
   }
 
@@ -121,17 +157,36 @@ export class Project extends EventTarget {
     return s.pads[clip.pad] || freshPad();
   }
 
+  /** How much faster a whole-sound clip plays so it fits the song's tempo. 1 leaves it alone. */
+  tempoMul(clip) {
+    const s = this.sound(clip.sound);
+    if (!s || clip.pad !== -1 || !s.match || !s.tempo) return 1;
+    return Math.min(2.5, Math.max(0.4, this.song.tempo / s.tempo));
+  }
+
+  /** Voice options for a clip: tempo match, and how long it plays. */
+  clipOptions(clip) {
+    const tempoMul = this.tempoMul(clip);
+    if (clip.len) return { tempoMul, seconds: (clip.len * 60) / this.song.tempo / 4 };
+    const settings = this.clipSettings(clip);
+    const chop = this.clipChop(clip);
+    // A looping pad plays one pass unless the clip is stretched longer.
+    return { tempoMul, seconds: settings.loop && chop ? plan(chop, settings, { tempoMul }).natural : null };
+  }
+
   get full() {
     return this.sounds.length >= MAX_SOUNDS;
   }
 
   /** Add a sound and make it active. `points` are its first chops. */
-  addSound({ id = newId('s'), name, source, demo }, duration, points, slices) {
+  addSound({ id = newId('s'), name, source, demo, tempo = 0, match = false }, duration, points, slices) {
     const s = {
       id,
       name: cleanName(name, 'Sound'),
-      source: source === 'demo' ? 'demo' : 'upload',
+      source: SOURCES.includes(source) ? source : 'upload',
       ...(demo ? { demo } : {}),
+      tempo, // its own tempo, 0 when unknown
+      match, // whole-sound clips follow the song's tempo
       duration,
       points: points || equalSlices(duration, DEFAULT_SLICES),
       slices: slices || DEFAULT_SLICES,
@@ -144,6 +199,31 @@ export class Project extends EventTarget {
     this.emit('sounds');
     this.emit('sample');
     return s;
+  }
+
+  /** Give a stand-in sound its real audio. Chops keep their places when the length fits. */
+  fillSound(id, duration) {
+    const s = this.sound(id);
+    if (!s) return;
+    delete s.missing;
+    if (Math.abs(duration - s.duration) > 0.05) {
+      s.points = sanitizePoints(s.points.map((p) => (p / s.duration) * duration), duration) || equalSlices(duration, DEFAULT_SLICES);
+    } else s.points[s.points.length - 1] = Math.min(duration, s.points[s.points.length - 1]);
+    s.duration = duration;
+    this.emit('sounds');
+    this.emit('sample');
+    this.emit('song');
+  }
+
+  /** Empty the project, ready for new sounds. */
+  clear() {
+    this.sounds = [];
+    this.activeId = null;
+    this.song = freshSong();
+    this.brush = { sound: null, pad: 0 };
+    this.selectedClip = null;
+    this.selectedTrack = null;
+    this.selectedMove = null;
   }
 
   /** Remove a sound and every clip that uses it. Returns how many clips went with it. */
@@ -164,6 +244,16 @@ export class Project extends EventTarget {
     this.emit('sample');
     this.emit('song');
     return removed;
+  }
+
+  /** Change a sound's name, tempo or tempo matching. */
+  setSound(id, patch) {
+    const s = this.sound(id);
+    if (!s) return;
+    if ('name' in patch) s.name = cleanName(patch.name, s.name);
+    if ('tempo' in patch) s.tempo = patch.tempo ? Math.round(num(patch.tempo, [30, 300], s.tempo) * 100) / 100 : 0;
+    if ('match' in patch) s.match = patch.match === true;
+    this.emit('sounds');
   }
 
   setActive(id) {
@@ -227,12 +317,14 @@ export class Project extends EventTarget {
     return null;
   }
 
-  addClip(track, step, sound = this.brush.sound, pad = this.brush.pad) {
+  addClip(track, step, sound = this.brush.sound, pad = this.brush.pad, { len = null, nudge = 0 } = {}) {
     const t = this.song.tracks[track];
-    if (!t || !this.sound(sound)) return null;
-    const clip = { id: newId('c'), sound, pad, step: Math.max(0, Math.min(MAX_STEP, Math.round(step))) };
+    if (!t || !this.sound(sound) || t.clips.length >= MAX_CLIPS_PER_TRACK) return null;
+    const clip = { id: newId('c'), sound, pad, step: Math.max(0, Math.min(MAX_STEP, Math.round(step))), len, nudge };
     t.clips.push(clip);
     this.selectedClip = clip.id;
+    this.selectedTrack = null;
+    this.selectedMove = null;
     this.emit('song');
     return clip;
   }
@@ -252,6 +344,26 @@ export class Project extends EventTarget {
     this.emit('song');
   }
 
+  /** Set a clip's length in steps (null: as long as it sounds) or its nudge (-0.5..0.5 steps). */
+  setClip(id, patch) {
+    const found = this.findClip(id);
+    if (!found) return;
+    const { clip } = found;
+    if ('len' in patch) clip.len = patch.len === null ? null : num(Math.round(patch.len * 4) / 4, [0.25, MAX_STEP + 1], clip.len);
+    if ('nudge' in patch) clip.nudge = Math.round(num(patch.nudge, [-0.5, 0.5], 0) * 100) / 100;
+    this.emit('song');
+  }
+
+  /** Put a copy of a clip right after it, on the grid. Returns the copy. */
+  duplicateClip(id, steps) {
+    const found = this.findClip(id);
+    if (!found) return null;
+    const { clip, track } = found;
+    const next = clip.step + Math.max(1, Math.round(steps));
+    if (next >= this.totalSteps) return null;
+    return this.addClip(track, next, clip.sound, clip.pad, { len: clip.len, nudge: clip.nudge });
+  }
+
   removeClip(id) {
     const found = this.findClip(id);
     if (!found) return;
@@ -261,9 +373,26 @@ export class Project extends EventTarget {
     this.emit('song');
   }
 
+  /** Select one thing in the song: a clip, a track or a move. */
   selectClip(id) {
-    if (this.selectedClip === id) return;
+    if (this.selectedClip === id && !this.selectedTrack && !this.selectedMove) return;
     this.selectedClip = id && this.findClip(id) ? id : null;
+    this.selectedTrack = null;
+    this.selectedMove = null;
+    this.emit('song');
+  }
+
+  selectTrack(id) {
+    this.selectedClip = null;
+    this.selectedMove = null;
+    this.selectedTrack = this.song.tracks.some((t) => t.id === id) ? id : null;
+    this.emit('song');
+  }
+
+  selectMove(id) {
+    this.selectedClip = null;
+    this.selectedTrack = null;
+    this.selectedMove = this.song.moves.some((m) => m.id === id) ? id : null;
     this.emit('song');
   }
 
@@ -271,6 +400,46 @@ export class Project extends EventTarget {
     const t = this.song.tracks[index];
     if (!t) return;
     if ('mute' in patch) t.mute = patch.mute === true;
+    if ('volume' in patch) t.volume = num(patch.volume, [0, 1.5], t.volume);
+    if ('name' in patch) t.name = cleanName(patch.name, trackName(index)).slice(0, 24);
+    this.emit('song');
+  }
+
+  removeTrack(index) {
+    if (this.song.tracks.length < 2 || !this.song.tracks[index]) return;
+    this.song.tracks.splice(index, 1);
+    if (this.selectedClip && !this.findClip(this.selectedClip)) this.selectedClip = null;
+    this.selectedTrack = null;
+    this.emit('song');
+  }
+
+  // ---------- Moves ----------
+
+  /** Place a move. Moves share one row, so it replaces what it overlaps. */
+  addMove(type, step, len = MOVES[type]?.len) {
+    if (!MOVES[type]) return null;
+    const move = { id: newId('m'), type, step: Math.max(0, Math.min(MAX_STEP, Math.round(step))), len };
+    this.song.moves = this.song.moves.filter((m) => m.step + m.len <= move.step || m.step >= move.step + move.len);
+    this.song.moves.push(move);
+    this.selectedMove = move.id;
+    this.selectedClip = null;
+    this.selectedTrack = null;
+    this.emit('song');
+    return move;
+  }
+
+  setMove(id, patch) {
+    const m = this.song.moves.find((x) => x.id === id);
+    if (!m) return;
+    if ('step' in patch) m.step = Math.round(num(patch.step, [0, this.totalSteps - 1], m.step));
+    if ('len' in patch) m.len = Math.round(num(patch.len, [1, 64], m.len));
+    this.song.moves = this.song.moves.filter((x) => x === m || x.step + x.len <= m.step || x.step >= m.step + m.len);
+    this.emit('song');
+  }
+
+  removeMove(id) {
+    this.song.moves = this.song.moves.filter((m) => m.id !== id);
+    if (this.selectedMove === id) this.selectedMove = null;
     this.emit('song');
   }
 
@@ -288,9 +457,31 @@ export class Project extends EventTarget {
     this.emit('song');
   }
 
+  setSwing(swing) {
+    this.song.swing = Math.round(num(swing, [0, 1], 0) * 100) / 100;
+    this.emit('song');
+  }
+
+  /** The steps being played: the looped bars, or the whole song. */
+  get loopRange() {
+    const l = this.song.loop;
+    if (!l || l[0] >= this.song.bars) return { from: 0, to: this.totalSteps };
+    return { from: l[0] * STEPS_PER_BAR, to: Math.min(this.song.bars, l[1] + 1) * STEPS_PER_BAR };
+  }
+
+  /** Tap a bar to loop it, tap another to reach that far, tap inside to stop looping. */
+  toggleLoopBar(bar) {
+    const l = this.song.loop;
+    if (!l) this.song.loop = [bar, bar];
+    else if (bar >= l[0] && bar <= l[1]) this.song.loop = null;
+    else this.song.loop = [Math.min(l[0], bar), Math.max(l[1], bar)];
+    this.emit('song');
+  }
+
   setBars(bars) {
     if (!BAR_CHOICES.includes(bars) || bars === this.song.bars) return;
     this.song.bars = bars;
+    if (this.song.loop && this.song.loop[1] >= bars) this.song.loop = null;
     this.emit('song');
   }
 
@@ -299,8 +490,8 @@ export class Project extends EventTarget {
   toJSON() {
     return {
       v: 2,
-      sounds: this.sounds.map(({ id, name, source, demo, points, slices, pads, selected }) => (
-        { id, name, source, ...(demo ? { demo } : {}), points, slices, pads, selected })),
+      sounds: this.sounds.map(({ id, name, source, demo, tempo, match, missing, duration, points, slices, pads, selected }) => (
+        { id, name, source, ...(demo ? { demo } : {}), tempo, match, ...(missing ? { missing } : {}), duration, points, slices, pads, selected })),
       active: this.activeId,
       song: this.song,
       brush: this.brush,
@@ -316,13 +507,16 @@ export class Project extends EventTarget {
     const sounds = [];
     for (const raw of saved.sounds.slice(0, MAX_SOUNDS)) {
       const duration = durations.get(raw?.id);
-      if (!duration || sounds.some((s) => s.id === raw.id)) continue;
+      if (!duration || !plainId.test(raw.id) || sounds.some((s) => s.id === raw.id)) continue;
       const points = sanitizePoints(raw.points, duration) || equalSlices(duration, DEFAULT_SLICES);
       sounds.push({
         id: String(raw.id),
         name: cleanName(raw.name, 'Sound'),
-        source: raw.source === 'demo' ? 'demo' : 'upload',
+        source: SOURCES.includes(raw.source) ? raw.source : 'upload',
         ...(typeof raw.demo === 'string' ? { demo: raw.demo } : {}),
+        tempo: raw.tempo ? num(raw.tempo, [30, 300], 0) : 0,
+        match: raw.match === true,
+        ...(raw.missing === true ? { missing: true } : {}),
         duration,
         points,
         slices: CHOP_MODES.includes(raw.slices) ? raw.slices : DEFAULT_SLICES,
@@ -339,6 +533,8 @@ export class Project extends EventTarget {
       ? { sound: b.sound, pad: b.pad }
       : { sound: this.activeId, pad: this.selected };
     this.selectedClip = null;
+    this.selectedTrack = null;
+    this.selectedMove = null;
     this.emit('sounds');
     this.emit('sample');
     this.emit('song');
@@ -351,16 +547,33 @@ export function sanitizeSong(raw, soundIds) {
   if (!raw || typeof raw !== 'object') return song;
   song.tempo = Math.round(num(raw.tempo, TEMPO_RANGE, song.tempo));
   if (BAR_CHOICES.includes(raw.bars)) song.bars = raw.bars;
+  song.swing = num(raw.swing, [0, 1], 0);
+  const l = raw.loop;
+  if (Array.isArray(l) && Number.isInteger(l[0]) && Number.isInteger(l[1]) && l[0] >= 0 && l[0] <= l[1] && l[1] < song.bars) song.loop = [l[0], l[1]];
+  if (Array.isArray(raw.moves)) {
+    song.moves = raw.moves
+      .filter((m) => typeof m?.type === 'string' && Object.hasOwn(MOVES, m.type) && Number.isInteger(m.step) && m.step >= 0 && m.step <= MAX_STEP)
+      .slice(0, 128)
+      .map((m) => ({ id: cleanId(m.id, 'm'), type: m.type, step: m.step, len: Math.round(num(m.len, [1, 64], MOVES[m.type].len)) }));
+  }
   if (Array.isArray(raw.tracks) && raw.tracks.length) {
     song.tracks = raw.tracks.slice(0, MAX_TRACKS).map((t, i) => ({
-      id: typeof t?.id === 'string' ? t.id : newId('t'),
+      id: cleanId(t?.id, 't'),
       name: cleanName(t?.name, trackName(i)).slice(0, 24),
       mute: t?.mute === true,
+      volume: num(t?.volume ?? 1, [0, 1.5], 1),
       clips: (Array.isArray(t?.clips) ? t.clips : [])
         .filter((c) => soundIds.has(c?.sound) && Number.isInteger(c.pad) && c.pad >= -1 && c.pad < PAD_COUNT
           && Number.isInteger(c.step) && c.step >= 0 && c.step <= MAX_STEP)
-        .slice(0, 512)
-        .map((c) => ({ id: typeof c.id === 'string' ? c.id : newId('c'), sound: c.sound, pad: c.pad, step: c.step })),
+        .slice(0, MAX_CLIPS_PER_TRACK)
+        .map((c) => ({
+          id: cleanId(c.id, 'c'),
+          sound: c.sound,
+          pad: c.pad,
+          step: c.step,
+          len: c.len ? num(c.len, [0.25, MAX_STEP + 1], null) : null,
+          nudge: num(c.nudge, [-0.5, 0.5], 0),
+        })),
     }));
   }
   return song;
