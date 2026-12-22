@@ -15,7 +15,7 @@ A music app that runs as a Claude artifact (a sandboxed web page on claude.ai), 
 0. Test build of risky platform parts (`lab/`) - passing locally and as owner in the Claude Android app; second-account and signed-out runs pending, see `docs/stage-0-results.md`.
 1. Sample flipper - done: sounds, 16 pads with per-pad controls, auto-chop, song view, moves, Flip it, undo, export, Copy project.
 2. Drums and effects - done: drum machine, drum synths, kits and beats, starter sounds, effect chains on any part, Describe it, layered pads, pads and songs turned into new sounds.
-3. Piano roll without theory.
+3. Piano roll without theory - done: three lines of notes, moods, fitting notes only, stacks, Match my sample, tunes written by Claude or by chance.
 4. Polish and launch.
 5. Sound lab.
 
@@ -39,7 +39,7 @@ Each stage has its own branch and pull request. Real-device checks (iPhone, a se
 - No emojis anywhere: UI, copy, code comments, commits, docs. `npm run check` enforces this.
 - No AI-template looks: no purple gradients, glassmorphism, glows, hero sections, cards with accent bars, monospace eyebrows.
 - No music theory words in the UI (no key names, chord symbols, "BPM" as a main label, "semitone", "scale", "octave"). Use plain words: "higher/lower", "faster/slower", "steps". `npm run check` scans `index.html` and `js/ui/` for a banned list.
-- 44px minimum touch targets. Works at 360px wide and on desktop. One exception: song clips are as wide as they sound (they are 45px tall, and zoom makes them wider). Visible focus. Respects `prefers-reduced-motion`.
+- 44px minimum touch targets. Works at 360px wide and on desktop. Two exceptions: song clips are as wide as they sound (they are 45px tall, and zoom makes them wider), and rows of the melody grid are 30px tall so two full runs of notes fit on a phone. Visible focus. Respects `prefers-reduced-motion`.
 - Pads must feel instant: trigger on `pointerdown`, not `click`; visual feedback in the same frame.
 
 ## Structure
@@ -56,6 +56,7 @@ js/flip.js              Flip it: prompt, cleaning Claude's answer, random plan, 
 js/claude.js            Guarded access to the viewer's sample and downloads capabilities
 js/drums.js             The beat: rows, steps, kits, ready-made beats, cleaning
 js/drumkit.js           55 starter hits, 5 kits, 5 beats as data
+js/tune.js              The melody part: moods, stacks, fitting notes, random tunes, prompt, cleaning
 js/effects.js           The 14 effects as data: knobs, presets, ready-made chains, cleaning
 js/plugin.js            Describe it: prompt, cleaning Claude's answer, word-matched fallback
 js/share.js             Copy project: project to text (FLIPLAB1:) and back, validated
@@ -68,6 +69,8 @@ js/audio/drums.js       13 drum synths. Pure, runs in Node
 js/audio/synths.js      7 pitched instruments. Pure, runs in Node
 js/audio/pack.js        Starter sounds: beats, tunes and hits, rendered on demand
 js/audio/beat.js        Plays drum rows: rolls, hat choke, sliding 808
+js/audio/notes.js       Plays melody notes from instruments or your own chop
+js/audio/key.js         Best guess at the notes a sound is built from. Pure, runs in Node
 js/audio/fx.js          Builds a chain of effects from its settings; shared by live and offline
 js/audio/swell.js       "Swell into it": backwards echo that rises into the sound
 js/audio/features.js    Plain description of each chop (length, loudness, brightness) for Flip it
@@ -86,6 +89,7 @@ js/ui/moves.js          Row of moves: hold to try, tap to choose for placing
 js/ui/flipbox.js        Flip it form
 js/ui/project.js        Project dialog: export, song to sound, copy, paste, new
 js/ui/beatbox.js        Drum machine view: step grid, step editor, row settings
+js/ui/roll.js           Melody view: note grid, stacks, moods, writing
 js/ui/rack.js           Effects view: what they are on, the chain, Describe it, saved chains
 js/ui/packbox.js        Starter sounds dialog
 js/ui/waveform.js       Canvas waveform: zoom, scroll, draggable chop markers
@@ -185,3 +189,8 @@ Newest last. Add a line whenever a technical or design choice is made.
 - 2026-12-22: The font loads after the app has started, so a slow connection cannot hold the app up. Tests serve a saved copy of it.
 - 2026-12-22: Messages that arrive within 1.5 s of each other are shown together, so one no longer hides another.
 - 2026-12-22: Changes save 0.4 s after an edit, or at once when the page goes out of sight, since phones may close it then.
+- 2026-12-22: Notes are stored as steps above a home note (0 to 24), not as pitches. Changing the mood keeps each note's place among the seven that fit; moving the tune changes only the home note.
+- 2026-12-22: What musicians call chords are "Stacks" in the UI, named by number and feel ("1 Bright", "6 Sad", "7 Tense"). Every mood has exactly seven notes so the mapping between moods never loses anything.
+- 2026-12-22: Match my sample folds strong frequencies onto twelve notes and compares them with listening profiles. Tunes score above 0.8 and beats alone below 0.7, so under 0.74 it says it found nothing. 24 of 24 made-up tunes matched, half of them under drums.
+- 2026-12-22: Human feel is worked out from each note's place, not from chance, so an export matches playback.
+- 2026-12-22: Claude writes tunes as counts from the home note, so its answer always fits the mood after clamping. A failed answer gives a random tune and says so.
