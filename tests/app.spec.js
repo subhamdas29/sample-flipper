@@ -1,16 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { fileURLToPath } from 'node:url';
-
-const fixture = (name) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
-
-async function open(page) {
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await page.goto('/');
-  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
-  return errors;
-}
+import { open, fixture } from './helpers.js';
 
 const padCounts = (page) =>
   page.evaluate(() => {
@@ -72,6 +61,7 @@ test('dragging a marker moves the chop point and keeps it between its neighbours
     points: window.__app.project.points,
     duration: window.__app.buffer.duration,
   }));
+  await page.locator('#wave').scrollIntoViewIfNeeded();
   const box = await page.locator('#wave').boundingBox();
   const xOf = (t) => box.x + (t / duration) * box.width;
   const y = box.y + box.height / 2;
@@ -166,13 +156,27 @@ test('the project is remembered after a reload', async ({ page }) => {
   await page.locator('[data-chop="8"]').click();
   await page.keyboard.press('2');
   await page.locator('#insp-reverse').click();
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 600)));
+  await page.evaluate(() => window.__app.saved());
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect(page.locator('#sample-name')).toHaveText('clicks.wav');
   expect(await padCounts(page)).toEqual({ total: 16, filled: 8 });
   expect(await page.evaluate(() => window.__app.project.pads[1].reverse)).toBe(true);
   await expect(page.locator('#insp-title')).toHaveText('Pad 2');
+});
+
+test('an edit is saved as soon as the page goes out of sight', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.__app.saved());
+  const reversed = await page.evaluate(async () => {
+    const store = await import('/js/store.js');
+    window.__app.project.setPad(1, { reverse: true });
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    // A read queued behind the write, well inside the usual 400 ms wait.
+    return (await store.get('project')).sounds.find((s) => s.id === window.__app.project.activeId).pads[1].reverse;
+  });
+  expect(reversed).toBe(true);
 });
 
 test('the app still works when storage is blocked', async ({ page }) => {

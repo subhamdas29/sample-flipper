@@ -136,6 +136,11 @@ export class Waveform {
     this.draw();
   }
 
+  /** The part of the selected chop that is trimmed away, as shares of its length. */
+  setTrim(start, end) {
+    this.trim = [start, end];
+  }
+
   setPlayheads(list) {
     const changed = list.length !== this.playheads.length || list.some((p, i) => p.time !== this.playheads[i]?.time);
     this.playheads = list;
@@ -306,6 +311,17 @@ export class Waveform {
       ctx.fillRect(x, y0, 1, Math.max(1, y1 - y0));
     }
 
+    // Trimmed ends of the selected chop are covered over.
+    if (this.trim && selB > selA) {
+      const len = selB - selA;
+      ctx.globalAlpha = 0.78;
+      ctx.fillStyle = c.bg;
+      for (const [a, b] of [[selA, selA + len * this.trim[0]], [selB - len * this.trim[1], selB]]) {
+        if (b > a) ctx.fillRect(this.xOf(a), top, this.xOf(b) - this.xOf(a), waveH);
+      }
+      ctx.globalAlpha = 1;
+    }
+
     // Markers with a grip at the top, and chop numbers.
     ctx.font = '600 11px Inter, system-ui, sans-serif';
     ctx.textBaseline = 'middle';
@@ -349,8 +365,9 @@ export class Waveform {
 
 /** Draw a tiny static waveform of one chop into a pad's canvas. */
 export function drawMini(canvas, buffer, chop, color, reverse) {
-  const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth;
+  // Phones refuse very wide canvases, so a long clip is drawn coarser.
+  const dpr = Math.min(window.devicePixelRatio || 1, 8000 / Math.max(1, w));
   const h = canvas.clientHeight;
   if (!w || !h) return;
   canvas.width = Math.round(w * dpr);
