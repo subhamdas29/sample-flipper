@@ -1,23 +1,46 @@
 // Boots the app: loads the saved project or the demo, then wires the views to the engine.
-import { APP_NAME, PAD_KEYS, SLICE_CHOICES, MAX_SOUNDS, MAX_TOTAL_SECONDS, MAX_TRACKS, BAR_CHOICES } from './config.js';
+import { APP_NAME, PAD_KEYS, SAMPLE_RATE, SLICE_CHOICES, MAX_SOUNDS, MAX_TOTAL_SECONDS, MAX_TRACKS, BAR_CHOICES } from './config.js';
 import { analyseBuffer, analysisRanIn } from './audio/analyser.js';
+import { describeChops } from './audio/features.js';
 import { Engine } from './audio/engine.js';
 import { decodeBytes, looksLikeAudio, DecodeError } from './audio/decode.js';
-import { DEMO_SOUNDS } from './audio/demo.js';
+import { DEMO, DEMO_BASS, DEMO_SOUNDS } from './audio/demo.js';
 import { equalSlices, moveBoundary, pointsFromHits, pointsFromBeats } from './audio/chop.js';
-import { SongPlayer, renderSong } from './audio/song.js';
+import { SongPlayer, renderSong, clipSteps, stepSeconds } from './audio/song.js';
+import { releaseVoice } from './audio/voice.js';
+import { encodeWav } from './audio/wav.js';
+import { makeZip } from './audio/zip.js';
 import { Project, migrateV1, newId } from './state.js';
 import * as store from './store.js';
+import { History } from './history.js';
+import { encodeProject, decodeProject } from './share.js';
+import { askJson, claudeTrouble, saveFile } from './claude.js';
+import { flipPrompt, cleanPlan, randomPlan, applyPlan } from './flip.js';
 import { Waveform, cssColor } from './ui/waveform.js';
 import { Pads } from './ui/pads.js';
 import { Inspector } from './ui/inspector.js';
 import { Timeline } from './ui/timeline.js';
 import { SoundList } from './ui/sounds.js';
+import { Strip } from './ui/strip.js';
+import { Moves } from './ui/moves.js';
+import { FlipBox } from './ui/flipbox.js';
+import { ProjectDialog } from './ui/project.js';
+import { BeatBox } from './ui/beatbox.js';
+import { Rack } from './ui/rack.js';
+import { Roll } from './ui/roll.js';
+import { PackBox } from './ui/packbox.js';
+import { packBuffer } from './audio/pack.js';
+import { useBeat, useKit, useHit, hasDrums } from './drums.js';
+import { cleanLines, hasNotes, randomLines, setMood, tunePrompt, MOODS } from './tune.js';
+import { prepareNote } from './audio/notes.js';
+import { guessNotes } from './audio/key.js';
+import { loopTempo, mixDown } from './audio/analysis.js';
+import { pluginPrompt, cleanPlugin, pluginFromWords } from './plugin.js';
+import { swellInto } from './audio/swell.js';
+import { $, esc } from './ui/dom.js';
 
-const $ = (id) => document.getElementById(id);
-
-const engine = new Engine();
 const project = new Project();
+const engine = new Engine(project);
 const player = new SongPlayer(engine, project);
 // Decoded audio and its analysis (a promise), per sound id.
 const buffers = new Map();
@@ -29,20 +52,68 @@ const audioKey = (id) => `audio:${id}`;
 document.getElementById('app-name').textContent = APP_NAME;
 
 // ---------- Toast ----------
+// Messages that arrive together are shown together, so none is lost.
 let toastTimer = null;
+let toasts = [];
 function toast(message, ms = 4000) {
   const el = $('toast');
-  el.textContent = message;
+  const now = performance.now();
+  toasts = toasts.filter((t) => now - t.at < 1500 && t.message !== message).slice(-1);
+  toasts.push({ message, at: now });
+  el.textContent = toasts.map((t) => t.message).join(' ');
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), ms);
+  toastTimer = setTimeout(() => (el.hidden = true), ms * toasts.length);
 }
 
 // ---------- Saving ----------
 const saveProject = store.debounced('project', () => project.toJSON());
+// Phones may close a page as soon as it is out of sight, so do not wait to save then.
+document.addEventListener('visibilitychange', () => document.hidden && store.flushAll());
+window.addEventListener('pagehide', () => store.flushAll());
 project.addEventListener('change', (e) => {
-  if (saveEnabled && e.detail.what !== 'drag') saveProject();
+  if (!saveEnabled || e.detail.what === 'drag') return;
+  saveProject();
+  history.touch();
+  prepareSoon();
 });
+
+// ---------- Undo ----------
+const history = new History(project, (json) => {
+  const { playing, only } = player;
+  const durations = new Map([...buffers].map(([id, b]) => [id, b.duration]));
+  project.restore(json, durations);
+  saveProject();
+  if (playing && !player.playing) player.play(only);
+});
+history.addEventListener('change', () => {
+  $('undo').disabled = !history.canUndo;
+  $('redo').disabled = !history.canRedo;
+});
+$('undo').addEventListener('click', () => history.undo());
+$('redo').addEventListener('click', () => history.redo());
+
+// ---------- Getting sounds ready ahead of a tap ----------
+// Stretching and reversing take a moment, so they are done once the hands are off the controls.
+let prepareTimer = null;
+function prepareSoon() {
+  clearTimeout(prepareTimer);
+  prepareTimer = setTimeout(() => {
+    const jobs = project.pads.map((pad, i) => () => engine.prepare(project.activeId, project.chop(i), pad));
+    const { tune } = project;
+    const dur = stepSeconds(project.song.tempo);
+    tune.parts.forEach((p, i) => p.notes.forEach((x) => jobs.push(() => prepareNote(tune, i, x, dur))));
+    for (const t of project.song.tracks) {
+      for (const c of t.clips) jobs.push(() => engine.prepare(c.sound, project.clipChop(c), project.clipSettings(c), project.clipOptions(c)));
+    }
+    const work = () => {
+      const until = performance.now() + 12;
+      while (jobs.length && performance.now() < until) jobs.shift()();
+      if (jobs.length) prepareTimer = setTimeout(work, 16);
+    };
+    work();
+  }, 150);
+}
 
 // ---------- Views ----------
 const wave = new Waveform($('wave'), {
@@ -63,14 +134,197 @@ const pads = new Pads($('pads'), { onPress: (i) => press(i) });
 
 const inspector = new Inspector({
   onChange(patch) {
-    // Make the reversed copy now, so the next tap plays without a pause.
-    if (patch.reverse) void engine.sounds.get(project.activeId)?.reversed;
     project.setPad(project.selected, patch);
   },
   onPlay: () => press(project.selected),
   onReset: () => project.resetPad(project.selected),
   onFocus: () => wave.focusChop(project.selected),
+  onEffects: () => openEffects(`pad:${project.activeId}:${project.selected}`),
+  onBounce: () => bouncePad((mix) => mix, 'made'),
+  onSwell: () => bouncePad(swellInto, 'swell'),
 });
+
+// ---------- Views ----------
+// The song stays on screen; the part above it changes.
+function showView(name) {
+  $('app').dataset.view = name;
+  for (const el of document.querySelectorAll('[data-in]')) el.hidden = el.dataset.in !== name;
+  for (const b of $('view-tabs').children) b.setAttribute('aria-pressed', String(b.dataset.view === name));
+  render('drums');
+  render('tune');
+  render('fx');
+}
+$('view-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-view]');
+  if (b) showView(b.dataset.view);
+});
+function openEffects(target) {
+  rack.show(target);
+  showView('effects');
+  window.scrollTo({ top: 0 });
+  $('rack-target').focus({ preventScroll: true });
+}
+
+const beatbox = new BeatBox(project, {
+  onPlay: () => toggleSong('drums'),
+  onHear: (row, step) => {
+    if (!player.playing) engine.hit(row, step);
+  },
+  onBeat(name) {
+    let beat;
+    project.batch(() => {
+      project.editDrums((d) => (beat = useBeat(d, name)));
+      // An empty song takes the beat's own speed; otherwise the song keeps its own.
+      if (!project.song.tracks.some((t) => t.clips.length)) project.setTempo(beat.tempo);
+    });
+    if (Math.abs(beat.tempo - project.song.tempo) > 8) toast(`${name} is usually played at tempo ${beat.tempo}. The song is at ${project.song.tempo}.`);
+    if (!player.playing) toggleSong('drums');
+  },
+  onKit: (name) => project.editDrums((d) => useKit(d, name)),
+  onHit(row, id) {
+    const [sound, pad] = id.split('|');
+    project.editDrums((d) => {
+      if (pad === undefined) useHit(d.rows[row], id);
+      else d.rows[row].chop = { sound, pad: Number(pad) };
+    });
+  },
+  onEffects: openEffects,
+});
+
+/** Put new notes in, for one line or all three, and let them be heard. */
+function useLines(lines) {
+  history.commit();
+  project.editTune((t) => lines.forEach((notes, i) => notes && (t.parts[i].notes = notes)));
+  history.commit();
+  if (!player.playing) toggleSong('tune');
+}
+const chanceLines = (only) => randomLines(project.tune).map((l, i) => (only === null || only === i ? l : null));
+
+const roll = new Roll(project, {
+  onPlay: () => toggleSong('tune'),
+  onHear(line, notes) {
+    if (player.playing) return;
+    hush();
+    auditioned = notes.map((x) => engine.note(line, x, stepSeconds(project.song.tempo))).filter(Boolean);
+  },
+  onMatch() {
+    const guess = buffer && guessNotes(mixDown(Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c))), buffer.sampleRate);
+    if (!guess) {
+      toast('No clear notes found in this sound, so nothing was changed.');
+      return;
+    }
+    project.editTune((t) => {
+      t.root = guess.root;
+      setMood(t, guess.mood);
+    });
+    toast(`Best guess: ${project.active.name} sounds ${MOODS[guess.mood].name.toLowerCase()}. The notes now fit it.`);
+  },
+  onRandom: (only) => useLines(chanceLines(only)),
+  async onWrite(words, only, signal) {
+    engine.unlock(); // while the press still counts
+    try {
+      const lines = cleanLines(await askJson(tunePrompt(project.tune, project.song.tempo, words, only), { signal, seconds: 45 }), project.tune, only);
+      if (!lines) throw new Error('unusable tune');
+      useLines(lines);
+      return 'Claude wrote this one. Change any note, or ask again.';
+    } catch (err) {
+      if (err?.why === 'cancelled') return 'Stopped. Your notes are as they were.';
+      useLines(chanceLines(only));
+      return `${claudeTrouble(err)}, so this tune was made by chance.`;
+    }
+  },
+  onEffects: openEffects,
+});
+
+const rack = new Rack(project, {
+  onHear(target) {
+    const [kind, id, pad] = target.split(':');
+    if (kind === 'pad') hearClip({ sound: id, pad: Number(pad) });
+    else if (kind === 'row') engine.hit(Number(id));
+    else if (kind === 'part') roll.h.onHear(Number(id), [{ n: 12, s: 0, len: 6, v: 0.8 }]);
+    else if (kind === 'tune' && !player.playing && hasNotes(project.tune)) player.play('tune');
+    else if (!player.playing) player.play(kind === 'drums' && hasDrums(project.drums) ? 'drums' : null);
+  },
+  async onDescribe(words, name, signal) {
+    engine.unlock(); // while the press still counts
+    try {
+      const made = cleanPlugin(await askJson(pluginPrompt(words, name.replace(/ \(\d+\)$/, '')), { signal, seconds: 30 }));
+      if (!made) throw new Error('unusable chain');
+      return { ...made, name: made.name || words.slice(0, 32), text: `Claude made "${made.name || words}". Change any knob, or save it.` };
+    } catch (err) {
+      const made = pluginFromWords(words);
+      return { ...made, text: `${claudeTrouble(err)}, so this is the closest ready-made chain: ${made.name}.` };
+    }
+  },
+  load: () => store.get('chains'),
+  save: (saved) => store.set('chains', saved),
+});
+
+let packVoice = null;
+const hushPack = () => {
+  try {
+    packVoice?.stop();
+  } catch {
+    // Already over.
+  }
+  packVoice = null;
+};
+const packBox = new PackBox({
+  onHear(key) {
+    const ctx = engine.unlock();
+    hushPack();
+    player.stop();
+    packVoice = ctx.createBufferSource();
+    packVoice.buffer = packBuffer(key);
+    packVoice.connect(engine.master);
+    packVoice.start();
+  },
+  onStop: hushPack,
+  async onAdd(item) {
+    const buf = packBuffer(item.key);
+    const problem = noRoom(buf.duration);
+    if (problem) return problem;
+    history.commit();
+    const single = item.key.startsWith('hit-');
+    addMade({ name: item.name, source: 'demo', demo: item.key, tempo: item.tempo, match: !!item.tempo }, buf, single);
+    history.commit();
+    return null;
+  },
+});
+
+/** Why a sound this long cannot be added, or null. */
+function noRoom(seconds) {
+  if (project.full) return `A project holds up to ${MAX_SOUNDS} sounds. Remove one to add another.`;
+  if (totalSeconds() + seconds > MAX_TOTAL_SECONDS) return `Sounds in one project can add up to ${MAX_TOTAL_SECONDS / 60} minutes. Remove a sound to make room.`;
+  return null;
+}
+
+/** Add audio made here. `single` keeps it as one chop. */
+function addMade(meta, buf, single) {
+  const id = newId('s');
+  keepAudio(id, buf);
+  return project.addSound({ ...meta, id }, buf.duration, single ? [0, buf.duration] : equalSlices(buf.duration, 16), single ? 'hits' : 16);
+}
+
+/** Add a rendered mix as a new sound and store it like an upload. */
+async function addRender(name, mix, single) {
+  const problem = noRoom(mix.duration);
+  if (problem) return problem;
+  history.commit();
+  const { id } = addMade({ name, source: 'made', tempo: single ? 0 : project.song.tempo, match: !single }, mix, single);
+  history.commit();
+  const saved = await store.set(audioKey(id), { name, type: 'audio/wav', bytes: encodeWav(mix) });
+  return saved ? null : 'This sound will not be remembered after you close the page, because storage is blocked here.';
+}
+
+async function bouncePad(change, word) {
+  const index = project.selected;
+  const name = project.active.name.replace(/\.[a-z0-9]{2,4}$/i, '');
+  if (!project.chop(index)) return;
+  const mix = await change(await engine.renderPart({ sound: project.activeId, pad: index }));
+  const title = `${name} ${index + 1} ${word}`;
+  toast((await addRender(title, mix, true)) || `Added ${title} to your sounds.`);
+}
 
 // ---------- Sounds and song ----------
 const soundList = new SoundList($('sounds'), {
@@ -79,10 +333,8 @@ const soundList = new SoundList($('sounds'), {
     const name = project.sound(id)?.name || 'Sound';
     const clips = project.removeSound(id);
     if (clips < 0) return;
-    engine.removeSound(id);
-    buffers.delete(id);
-    analyses.delete(id);
-    store.remove(audioKey(id));
+    engine.stopAll();
+    forgetSpare();
     toast(clips ? `Removed ${name} and its ${clips} ${clips === 1 ? 'clip' : 'clips'} in the song.` : `Removed ${name}.`);
   },
 });
@@ -100,42 +352,61 @@ const timeline = new Timeline($('song-scroll'), {
     if (found) audition(found.clip);
   },
   onMove: (id, track, step) => project.moveClip(id, track, step),
+  onLength: (id, len) => project.setClip(id, { len }),
   onRemove: (id) => project.removeClip(id),
   onMute: (track, mute) => project.setTrack(track, { mute }),
+  onTrack: (track) => project.selectTrack(project.song.tracks[track].id),
+  onBar: (bar) => project.toggleLoopBar(bar),
+  onPlaceMove: (step) => project.addMove(moves.chosen, step),
+  onPressMove: (id) => project.selectMove(id),
+  onMoveMove: (id, step) => project.setMove(id, { step }),
+  onMoveLength: (id, len) => project.setMove(id, { len }),
+  onRemoveMove: (id) => project.removeMove(id),
   onZoom: renderSongBar,
+  onMuteLoop: (key, mute) => editLoop(key, (d) => (d.mute = mute)),
+  onLoopBar: (key, bar) => editLoop(key, (d) => (d.skip = d.skip.includes(bar) ? d.skip.filter((b) => b !== bar) : [...d.skip, bar])),
+  onOpenLoop(key) {
+    showView(key === 'tune' ? 'melody' : 'drums');
+    window.scrollTo({ top: 0 });
+  },
+});
+
+const editLoop = (key, fn) => (key === 'tune' ? project.editTune(fn) : project.editDrums(fn));
+
+const strip = new Strip($('strip'), project, { onEffects: openEffects });
+
+const moves = new Moves($('moves'), {
+  onHold(type) {
+    engine.unlock();
+    engine.mixer.holdMove(type, stepSeconds(project.song.tempo));
+  },
+  onRelease: () => engine.mixer?.releaseMoves(),
 });
 
 /** Play a clip right now, the way the song would. One at a time, so taps do not pile up. */
-let auditionVoice = null;
+let auditioned = [];
+function hush() {
+  for (const v of auditioned) releaseVoice(engine.ctx, v);
+  auditioned = [];
+}
+function hearClip(clip) {
+  hush();
+  auditioned = engine.playClip(clip);
+}
 function audition(clip) {
-  if (player.playing) return;
-  const ctx = engine.unlock();
-  if (auditionVoice) {
-    try {
-      auditionVoice.src.stop();
-    } catch {
-      // Already ended.
-    }
-  }
-  auditionVoice = engine.playAt(clip.sound, project.clipChop(clip), project.clipSettings(clip), ctx.currentTime + 0.001);
+  if (!player.playing) hearClip(clip);
 }
 
-function toggleSong() {
-  if (auditionVoice) {
-    try {
-      auditionVoice.src.stop();
-    } catch {
-      // Already ended.
-    }
-  }
-  player.toggle();
+function toggleSong(only = null) {
+  hush();
+  player.toggle(only);
 }
 
 function brushOptions() {
   return project.sounds.map((s) => {
     const pads = Array.from({ length: s.points.length - 1 }, (_, i) =>
-      `<option value="${s.id}|${i}">${escapeHtml(s.name)}, pad ${i + 1}</option>`).join('');
-    return `<optgroup label="${escapeHtml(s.name)}"><option value="${s.id}|-1">${escapeHtml(s.name)}, whole sound</option>${pads}</optgroup>`;
+      `<option value="${s.id}|${i}">${esc(s.name)}, pad ${i + 1}</option>`).join('');
+    return `<optgroup label="${esc(s.name)}"><option value="${s.id}|-1">${esc(s.name)}, whole sound</option>${pads}</optgroup>`;
   }).join('');
 }
 
@@ -143,13 +414,20 @@ let brushKey = '';
 function renderSongBar() {
   const song = project.song;
   const playBtn = $('song-play');
-  playBtn.textContent = player.playing ? 'Stop song' : 'Play song';
-  playBtn.setAttribute('aria-pressed', String(player.playing));
+  const songOn = player.playing && !player.only;
+  playBtn.textContent = songOn ? 'Stop song' : 'Play song';
+  playBtn.setAttribute('aria-pressed', String(songOn));
+  $('bar-play').textContent = player.playing ? 'Stop' : 'Play';
+  $('bar-play').setAttribute('aria-pressed', String(player.playing));
   const tempo = $('song-tempo');
   if (document.activeElement !== tempo) tempo.value = String(song.tempo);
   $('song-bars').value = String(song.bars);
   $('song-add-track').disabled = song.tracks.length >= MAX_TRACKS;
-  $('song-delete').disabled = !project.selectedClip;
+  $('song-swing').value = String(Math.round(song.swing * 100));
+  $('song-swing-out').textContent = `${Math.round(song.swing * 100)}%`;
+  $('song-delete').disabled = !project.selectedClip && !project.selectedMove;
+  $('song-duplicate').disabled = !project.selectedClip && !project.selectedMove;
+  strip.update();
   $('song-zoom-in').disabled = !timeline.canZoomIn;
   $('song-zoom-out').disabled = !timeline.canZoomOut;
   // Rebuild the brush list only when the sounds or their chops change.
@@ -166,7 +444,11 @@ $('brush').addEventListener('change', (e) => {
   const [sound, pad] = e.target.value.split('|');
   project.setBrush(sound, Number(pad));
 });
-$('song-play').addEventListener('click', toggleSong);
+$('song-play').addEventListener('click', () => toggleSong());
+$('bar-play').addEventListener('click', () => {
+  if (player.playing) player.stop();
+  else toggleSong();
+});
 $('song-tempo').addEventListener('change', (e) => {
   project.setTempo(e.target.value);
   e.target.value = String(project.song.tempo);
@@ -174,17 +456,33 @@ $('song-tempo').addEventListener('change', (e) => {
 $('song-bars').innerHTML = BAR_CHOICES.map((b) => `<option value="${b}">${b} ${b === 1 ? 'bar' : 'bars'}</option>`).join('');
 $('song-bars').addEventListener('change', (e) => project.setBars(Number(e.target.value)));
 $('song-add-track').addEventListener('click', () => project.addTrack());
-$('song-delete').addEventListener('click', () => project.selectedClip && project.removeClip(project.selectedClip));
+$('song-swing').addEventListener('input', (e) => project.setSwing(Number(e.target.value) / 100));
+$('song-swing').addEventListener('dblclick', () => project.setSwing(0));
+$('song-delete').addEventListener('click', deleteSelected);
+$('song-duplicate').addEventListener('click', duplicateSelected);
+
+function deleteSelected() {
+  if (project.selectedClip) project.removeClip(project.selectedClip);
+  else if (project.selectedMove) project.removeMove(project.selectedMove);
+}
+
+function duplicateSelected() {
+  const found = project.selectedClip && project.findClip(project.selectedClip);
+  if (found) {
+    if (!project.duplicateClip(found.clip.id, clipSteps(project, found.clip) || 1)) toast('There is no room after this clip. Make the song longer first.');
+    return;
+  }
+  const m = project.song.moves.find((x) => x.id === project.selectedMove);
+  if (m && m.step + m.len < project.totalSteps) project.addMove(m.type, m.step + m.len, m.len);
+}
 $('song-zoom-in').addEventListener('click', () => timeline.zoomBy(1));
 $('song-zoom-out').addEventListener('click', () => timeline.zoomBy(-1));
 player.addEventListener('state', () => {
   renderSongBar();
-  if (!player.playing) timeline.setPlayhead(null);
+  beatbox.update(player.playing && player.only === 'drums');
+  roll.update(player.playing && player.only === 'tune');
+  if (!player.playing || player.only) timeline.setPlayhead(null);
 });
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
 
 function press(index) {
   const chop = project.chop(index);
@@ -194,6 +492,16 @@ function press(index) {
 }
 
 function render(what) {
+  const { view } = $('app').dataset;
+  if (view === 'drums' && ['drums', 'sounds', 'sample', 'points'].includes(what)) beatbox.update();
+  if (view === 'effects' && what !== 'drag' && what !== 'select') rack.update();
+  if (view === 'melody' && ['tune', 'sounds', 'sample', 'points'].includes(what)) roll.update();
+  if (what === 'drums' || what === 'tune') timeline.request(songState());
+  if (what === 'fx') {
+    pads.update(project, buffer, cssColor('--pad-wave', $('pads')));
+    return;
+  }
+  if (what === 'drums' || what === 'tune') return;
   if (what === 'song' || what === 'brush' || what === 'sounds') {
     if (what !== 'brush') timeline.request(songState());
     renderSongBar();
@@ -210,6 +518,7 @@ function render(what) {
       buffer = next;
       engine.setActive(project.activeId);
       wave.setBuffer(buffer);
+      $('sample-tempo').textContent = '';
       showTempo(null);
       analyses.get(project.activeId)?.then((r) => buffer === next && showTempo(r), () => {});
     }
@@ -221,9 +530,11 @@ function render(what) {
     renderSongBar();
   }
   if (what !== 'pad') wave.setPoints(project.points);
+  const sel = project.pads[project.selected];
+  wave.setTrim(sel.trimStart, sel.trimEnd);
   wave.setSelected(project.selected);
   pads.update(project, buffer, cssColor('--pad-wave', $('pads')));
-  inspector.update(project.selected, project.pads[project.selected], project.chop(project.selected));
+  inspector.update(project.selected, project.pads[project.selected], project.chop(project.selected), project);
   document.querySelectorAll('[data-chop]').forEach((b) => {
     b.setAttribute('aria-pressed', String(chopMode(b) === project.slices));
   });
@@ -297,11 +608,21 @@ function showTempo(result) {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (document.querySelector('dialog[open]')) return;
   const t = e.target;
   const typing = t instanceof HTMLElement && (t.isContentEditable || /^(TEXTAREA|SELECT)$/.test(t.tagName) ||
     (t.tagName === 'INPUT' && !/^(range|checkbox|radio|button)$/.test(t.type)));
   if (typing) return;
+  if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+    const key = e.key.toLowerCase();
+    if (key === 'z') e.shiftKey ? history.redo() : history.undo();
+    else if (key === 'y') history.redo();
+    else if (key === 'd' && (project.selectedClip || project.selectedMove)) duplicateSelected();
+    else return;
+    e.preventDefault();
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape') {
     engine.stopAll();
     player.stop();
@@ -310,12 +631,14 @@ window.addEventListener('keydown', (e) => {
   const onControl = t instanceof HTMLElement && t.closest('button, select, input, label, a');
   if (e.key === ' ' && !onControl) {
     e.preventDefault();
-    if (!e.repeat) toggleSong();
+    if (e.repeat) return;
+    if (player.playing) player.stop();
+    else toggleSong();
     return;
   }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && !onControl && project.selectedClip) {
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !onControl && (project.selectedClip || project.selectedMove)) {
     e.preventDefault();
-    project.removeClip(project.selectedClip);
+    deleteSelected();
     return;
   }
   const i = PAD_KEYS.indexOf(e.key.toLowerCase());
@@ -336,7 +659,13 @@ let lastLevel = 0;
 function frame() {
   if (engine.ctx) {
     wave.setPlayheads(engine.playheads());
-    timeline.setPlayhead(player.position());
+    const at = player.position();
+    timeline.setPlayhead(player.only ? null : at);
+    const { drums, tune } = project;
+    roll.setNow(at === null || $('tune').hidden || player.only === 'drums' || (!player.only && tune.skip.includes(Math.floor(at / 16)))
+      ? null : at % (tune.bars * 16));
+    beatbox.setNow(at === null || $('drums').hidden || player.only === 'tune' || (!player.only && drums.skip.includes(Math.floor(at / 16)))
+      ? -1 : Math.floor(at) % (drums.bars * 16));
     const level = Math.min(1, engine.level() * 1.2);
     const shown = Math.max(level, lastLevel * 0.85);
     if (Math.abs(shown - lastLevel) > 0.002) meterFill.style.transform = `scaleX(${shown.toFixed(3)})`;
@@ -347,12 +676,30 @@ function frame() {
 requestAnimationFrame(frame);
 
 // ---------- Loading ----------
-/** Register decoded audio under `meta.id` and add it to the project as the active sound. */
-function useSound(meta, buf) {
-  const id = meta.id || newId('s');
+/** Hold decoded audio (and measure it) under a sound id. */
+function keepAudio(id, buf) {
   buffers.set(id, buf);
   engine.addSound(id, buf);
   analyses.set(id, analyseBuffer(buf));
+}
+
+/** Removed sounds stay in memory so Undo can bring them back, until that takes too much. */
+function forgetSpare() {
+  let total = [...buffers.values()].reduce((sum, b) => sum + b.duration, 0);
+  for (const id of [...buffers.keys()]) {
+    if (total <= MAX_TOTAL_SECONDS * 1.3) return;
+    if (project.sound(id)) continue;
+    total -= buffers.get(id).duration;
+    buffers.delete(id);
+    analyses.delete(id);
+    engine.sounds.delete(id);
+  }
+}
+
+/** Register decoded audio under `meta.id` and add it to the project as the active sound. */
+function useSound(meta, buf) {
+  const id = meta.id || newId('s');
+  keepAudio(id, buf);
   const mode = SLICE_CHOICES.includes(meta.slices) ? meta.slices : 16;
   return project.addSound({ ...meta, id }, buf.duration, equalSlices(buf.duration, mode), mode);
 }
@@ -365,7 +712,10 @@ async function loadFile(file) {
     toast('That file is not a sound. Try a WAV, MP3 or OGG file.');
     return;
   }
-  if (project.full) {
+  // A project brought over from another device waits for its files: match by name first.
+  const waiting = project.sounds.find((x) => x.missing && x.name === file.name)
+    || (project.active?.missing ? project.active : null);
+  if (project.full && !waiting) {
     toast(`A project holds up to ${MAX_SOUNDS} sounds. Remove one to add another.`);
     return;
   }
@@ -373,23 +723,41 @@ async function loadFile(file) {
   try {
     const bytes = await file.arrayBuffer();
     const { buffer: buf, trimmed, originalSeconds } = await decodeBytes(bytes);
-    if (totalSeconds() + buf.duration > MAX_TOTAL_SECONDS) {
+    if (totalSeconds() - (waiting?.duration || 0) + buf.duration > MAX_TOTAL_SECONDS) {
       toast(`Sounds in one project can add up to ${MAX_TOTAL_SECONDS / 60} minutes. Remove a sound to make room.`);
       render('sample');
       return;
     }
-    const s = useSound({ name: file.name, source: 'upload', slices: 16 }, buf);
-    // A fresh sound is chopped by its hits, which is what most people want first.
-    chop('hits');
+    let id;
+    if (waiting) {
+      id = waiting.id;
+      keepAudio(id, buf);
+      project.fillSound(id, buf.duration);
+      toast(`${file.name} is back in the project.`);
+    } else {
+      id = useSound({ name: file.name, source: 'upload', slices: 16 }, buf).id;
+      // Chopping and measuring belong to adding the sound: one step to undo.
+      history.hold();
+      // A fresh sound is chopped by its hits, which is what most people want first.
+      Promise.allSettled([chop('hits'), measureTempo(id)]).then(() => history.release());
+    }
     if (trimmed) {
       toast(`That sound is ${Math.round(originalSeconds)} seconds long. The first ${Math.round(buf.duration)} seconds are loaded.`);
     }
-    const saved = await store.set(audioKey(s.id), { name: file.name, type: file.type, bytes });
+    const saved = await store.set(audioKey(id), { name: file.name, type: file.type, bytes });
     if (!saved) toast('This sound will not be remembered after you close the page, because storage is blocked here.');
   } catch (err) {
     toast(err instanceof DecodeError ? err.message : 'Something went wrong loading that sound.');
     render('sample');
   }
+}
+
+/** Note a sound's own tempo, and let whole-sound clips follow the song when it is clear. */
+async function measureTempo(id) {
+  const result = await analyses.get(id);
+  const s = project.sound(id);
+  if (!s || !result?.tempo || result.confidence < 0.2 || s.duration < 1.5) return;
+  project.setSound(id, { tempo: loopTempo(result.tempo, s.duration), match: true });
 }
 
 $('file').addEventListener('change', (e) => {
@@ -422,11 +790,108 @@ window.addEventListener('drop', (e) => {
   loadFile(e.dataTransfer.files[0]);
 });
 
+// ---------- Flip it ----------
+const flipFacts = () => ({
+  mood: $('flip-mood').value.trim(),
+  chops: buffer ? describeChops(buffer, project.chops.slice(0, 16)) : [],
+  tempo: project.active?.tempo || 0,
+  songTempo: project.song.tempo,
+});
+let lastFlip = null; // {sound, pattern}, so "Flip again" can ask for something different
+
+function useFlip(plan, sound) {
+  player.stop();
+  history.commit(); // so undo comes back to exactly this
+  if (project.activeId !== sound) project.setActive(sound);
+  applyPlan(project, plan);
+  history.commit();
+  lastFlip = { sound, pattern: plan.pattern.map((p) => [p.step, p.pad + 1, p.lane]) };
+  player.play();
+}
+
+function flipByChance(facts = flipFacts()) {
+  const plan = randomPlan(facts);
+  if (!plan) return 'There is nothing to flip yet. Add a sound first.';
+  useFlip(plan, project.activeId);
+  return 'Flipped by chance. Change anything on the pads or in the song, or flip again.';
+}
+
+const flipBox = new FlipBox({
+  onRandom: () => flipByChance(),
+  async onFlip(mood, signal) {
+    engine.unlock(); // while the press still counts, so the result can play
+    const facts = flipFacts();
+    const sound = project.activeId;
+    const points = project.points.length;
+    if (!facts.chops.length) return 'There is nothing to flip yet. Add a sound first.';
+    try {
+      const raw = await askJson(flipPrompt({ ...facts, previous: lastFlip?.sound === sound ? lastFlip.pattern : null }), { signal, seconds: 30 });
+      if (signal.aborted) return '';
+      const s = project.sound(sound);
+      const plan = s && s.points.length === points ? cleanPlan(raw, facts.chops.length, facts.songTempo) : null;
+      if (!plan) throw new Error('unusable plan');
+      useFlip(plan, sound);
+      return `Claude made "${plan.name || mood || 'a new version'}". Change anything on the pads or in the song, or flip again.`;
+    } catch (err) {
+      if (signal.aborted) return '';
+      return `${claudeTrouble(err)}, so this one is by chance. ${flipByChance()}`.replace('Flipped by chance. ', '');
+    }
+  },
+});
+
+// ---------- Project: export, copy, paste, new ----------
+const stamp = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const SAVED = {
+  saved: 'Saved.',
+  declined: 'Not saved.',
+  busy: 'Too many saves just now. Wait a moment, then try again.',
+  too_large: 'That song is too long to save here. Make it shorter and try again.',
+  missing: 'Saving files does not work in this view.',
+  unavailable: 'Saving files does not work here. Try opening this page in a browser.',
+};
+
+new ProjectDialog({
+  async onExport({ tail }) {
+    const mix = await renderSong(project, engine.sounds, { sampleRate: SAMPLE_RATE, tail });
+    const name = `fliplab-${stamp()}`;
+    const result = await saveFile(`${name}.zip`, makeZip([{ name: `${name}.wav`, data: encodeWav(mix) }]));
+    return SAVED[result];
+  },
+  async onBounce() {
+    const mix = await renderSong(project, engine.sounds, { sampleRate: SAMPLE_RATE, tail: false });
+    const name = `Song ${stamp()}`;
+    return (await addRender(name, mix, false)) || `Added ${name} to your sounds.`;
+  },
+  onCopy: () => encodeProject(project.toJSON()),
+  async onPaste(text) {
+    const json = await decodeProject(text);
+    if (!json) return 'That text is not a Fliplab project. Copy it again, all of it.';
+    player.stop();
+    history.commit();
+    if (!(await openProject(json))) return 'That project could not be opened.';
+    history.commit();
+    return null;
+  },
+  async onNew() {
+    player.stop();
+    engine.stopAll();
+    history.commit();
+    project.clear();
+    await startFresh();
+    history.commit();
+  },
+});
+
 // ---------- Boot ----------
-async function decodeSaved(raw) {
+/** Find the audio for a saved sound: in memory, made in code, or stored on this device. */
+async function audioFor(raw) {
+  if (buffers.has(raw?.id)) return buffers.get(raw.id);
   if (raw?.source === 'demo') {
-    const demo = DEMO_SOUNDS[raw.demo] || DEMO_SOUNDS.loop;
-    return demo.render();
+    if (Object.hasOwn(DEMO_SOUNDS, raw.demo)) return DEMO_SOUNDS[raw.demo].render();
+    return packBuffer(raw.demo) || DEMO_SOUNDS.loop.render();
   }
   const audio = await store.get(audioKey(raw?.id));
   if (!audio?.bytes) return null;
@@ -434,6 +899,37 @@ async function decodeSaved(raw) {
     return (await decodeBytes(audio.bytes)).buffer;
   } catch {
     return null;
+  }
+}
+
+/** Load a project from its JSON. Sounds without audio here become silent stand-ins. */
+async function openProject(json) {
+  const raws = json.sounds.filter((x) => x && typeof x === 'object').slice(0, MAX_SOUNDS);
+  const found = await Promise.all(raws.map(audioFor));
+  const durations = new Map();
+  const lost = [];
+  raws.forEach((raw, i) => {
+    let buf = found[i];
+    const spare = Number(raw.duration);
+    delete raw.missing;
+    if (!buf && spare > 0.01 && spare <= 91) {
+      buf = new AudioBuffer({ numberOfChannels: 1, length: Math.round(spare * SAMPLE_RATE), sampleRate: SAMPLE_RATE });
+      raw.missing = true;
+      lost.push(String(raw.name || 'a sound'));
+    }
+    if (!buf) return;
+    if (buffers.get(raw.id) !== buf) keepAudio(raw.id, buf);
+    durations.set(raw.id, buf.duration);
+  });
+  if (!project.restore({ ...json, sounds: raws }, durations)) return false;
+  if (lost.length) toast(`Add ${lost.length === 1 ? 'this file' : 'these files'} again to hear everything: ${lost.join(', ')}.`, 9000);
+  return true;
+}
+
+/** Drop stored audio that no project uses any more. */
+async function tidyStorage() {
+  for (const key of await store.keys()) {
+    if (typeof key === 'string' && key.startsWith('audio:') && !project.sound(key.slice(6))) await store.remove(key);
   }
 }
 
@@ -453,8 +949,8 @@ async function upgrade(saved) {
 /** First visit: both demo sounds, and a short song that stacks them. */
 async function startFresh() {
   const [loop, bass] = await Promise.all([DEMO_SOUNDS.loop.render(), DEMO_SOUNDS.bass.render()]);
-  useSound({ id: DEMO_SOUNDS.bass.id, name: DEMO_SOUNDS.bass.name, source: 'demo', demo: 'bass', slices: 8 }, bass);
-  useSound({ id: DEMO_SOUNDS.loop.id, name: DEMO_SOUNDS.loop.name, source: 'demo', demo: 'loop', slices: 16 }, loop);
+  useSound({ id: DEMO_SOUNDS.bass.id, name: DEMO_SOUNDS.bass.name, source: 'demo', demo: 'bass', tempo: DEMO_BASS.tempo, match: true, slices: 8 }, bass);
+  useSound({ id: DEMO_SOUNDS.loop.id, name: DEMO_SOUNDS.loop.name, source: 'demo', demo: 'loop', tempo: DEMO.tempo, match: true, slices: 16 }, loop);
   const L = DEMO_SOUNDS.loop.id;
   const B = DEMO_SOUNDS.bass.id;
   // Loop all four bars, bass in on bar 3, and a stutter of chop 3 to lead back to the top.
@@ -466,22 +962,20 @@ async function startFresh() {
   project.setBrush(L, 0);
 }
 
+/** The typeface comes last, so a slow connection never holds the app up. */
+function loadFont() {
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap';
+  link.addEventListener('load', () => (document.documentElement.dataset.font = 'ready'));
+  link.addEventListener('error', () => (document.documentElement.dataset.font = 'none'));
+  document.head.append(link);
+}
+
 async function boot() {
   const saved = await upgrade(await store.get('project'));
   let restored = false;
-  if (saved?.v === 2 && Array.isArray(saved.sounds)) {
-    const durations = new Map();
-    const loaded = await Promise.all(saved.sounds.map((raw) => decodeSaved(raw)));
-    saved.sounds.forEach((raw, i) => {
-      const buf = loaded[i];
-      if (!buf) return;
-      buffers.set(raw.id, buf);
-      engine.addSound(raw.id, buf);
-      analyses.set(raw.id, analyseBuffer(buf));
-      durations.set(raw.id, buf.duration);
-    });
-    restored = project.restore(saved, durations);
-  }
+  if (saved?.v === 2 && Array.isArray(saved.sounds)) restored = await openProject(saved);
   if (!restored) {
     buffers.clear();
     analyses.clear();
@@ -489,7 +983,11 @@ async function boot() {
   }
   saveEnabled = true;
   if (!restored) saveProject();
+  history.reset();
+  prepareSoon();
+  tidyStorage();
   document.documentElement.dataset.ready = 'true';
+  loadFont();
 }
 
 const ready = boot().catch((err) => {
@@ -499,8 +997,8 @@ const ready = boot().catch((err) => {
 
 // Handle for tests and debugging in the console.
 window.__app = {
-  engine, project, player, wave, timeline, ready, chop, analysisRanIn,
+  engine, project, player, wave, timeline, beatbox, roll, rack, packBox, showView, saved: store.flushAll, ready, chop, analysisRanIn, history, flipBox,
   get buffer() { return buffer; },
   get analysis() { return analyses.get(project.activeId); },
-  renderSong: () => renderSong(project, engine.sounds),
+  renderSong: (o) => renderSong(project, engine.sounds, o),
 };
