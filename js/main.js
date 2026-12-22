@@ -9,6 +9,8 @@ import { equalSlices, moveBoundary, pointsFromHits, pointsFromBeats } from './au
 import { SongPlayer, renderSong, clipSteps, stepSeconds } from './audio/song.js';
 import { releaseVoice } from './audio/voice.js';
 import { encodeWav } from './audio/wav.js';
+import { encodeMp3 } from './audio/mp3.js';
+import { tick, sweep } from './audio/ticks.js';
 import { makeZip } from './audio/zip.js';
 import { Project, migrateV1, newId } from './state.js';
 import * as store from './store.js';
@@ -25,6 +27,7 @@ import { Strip } from './ui/strip.js';
 import { Moves } from './ui/moves.js';
 import { FlipBox } from './ui/flipbox.js';
 import { ProjectDialog } from './ui/project.js';
+import { Welcome } from './ui/welcome.js';
 import { BeatBox } from './ui/beatbox.js';
 import { Rack } from './ui/rack.js';
 import { Roll } from './ui/roll.js';
@@ -286,6 +289,7 @@ const packBox = new PackBox({
     if (problem) return problem;
     history.commit();
     const single = item.key.startsWith('hit-');
+    welcome.did('sound');
     addMade({ name: item.name, source: 'demo', demo: item.key, tempo: item.tempo, match: !!item.tempo }, buf, single);
     history.commit();
     return null;
@@ -736,6 +740,7 @@ async function loadFile(file) {
       toast(`${file.name} is back in the project.`);
     } else {
       id = useSound({ name: file.name, source: 'upload', slices: 16 }, buf).id;
+      welcome.did('sound');
       // Chopping and measuring belong to adding the sound: one step to undo.
       history.hold();
       // A fresh sound is chopped by its hits, which is what most people want first.
@@ -806,7 +811,9 @@ function useFlip(plan, sound) {
   applyPlan(project, plan);
   history.commit();
   lastFlip = { sound, pattern: plan.pattern.map((p) => [p.step, p.pad + 1, p.lane]) };
+  if (settings.ticks) sweep(engine.unlock());
   player.play();
+  welcome.did('flip');
 }
 
 function flipByChance(facts = flipFacts()) {
@@ -850,13 +857,26 @@ const SAVED = {
   busy: 'Too many saves just now. Wait a moment, then try again.',
   too_large: 'That song is too long to save here. Make it shorter and try again.',
   missing: 'Saving files does not work in this view.',
+  wrong_kind: 'This page may not save that kind of file.',
   unavailable: 'Saving files does not work here. Try opening this page in a browser.',
 };
 
 new ProjectDialog({
-  async onExport({ tail }) {
+  async onExport({ tail, kind, say }) {
     const mix = await renderSong(project, engine.sounds, { sampleRate: SAMPLE_RATE, tail });
     const name = `fliplab-${stamp()}`;
+    if (kind === 'mp3') {
+      let mp3;
+      try {
+        say('Making the MP3');
+        mp3 = await encodeMp3(mix, (part) => say(`Making the MP3, ${Math.round(part * 100)}%`));
+      } catch {
+        return 'The MP3 maker could not be loaded. Check your connection, or save as WAV.';
+      }
+      const result = await saveFile(`${name}.mp3`, new Blob([mp3], { type: 'audio/mpeg' }));
+      // Some viewers only take certain file types; a zip always goes through.
+      return SAVED[result === 'wrong_kind' ? await saveFile(`${name}.zip`, makeZip([{ name: `${name}.mp3`, data: mp3 }])) : result];
+    }
     const result = await saveFile(`${name}.zip`, makeZip([{ name: `${name}.wav`, data: encodeWav(mix) }]));
     return SAVED[result];
   },
@@ -883,6 +903,41 @@ new ProjectDialog({
     await startFresh();
     history.commit();
   },
+});
+
+// ---------- Small comforts ----------
+let settings = { ticks: true, welcomed: false, silentTip: false };
+function keepSettings(patch) {
+  settings = { ...settings, ...patch };
+  store.set('settings', settings);
+}
+$('app-sounds').addEventListener('change', (e) => keepSettings({ ticks: e.target.checked }));
+const canTick = () => settings.ticks && engine.running && !player.playing;
+document.addEventListener('click', (e) => {
+  if (canTick() && e.target.closest?.('.view-tab, .toggle, .seg-btn, .mute, [data-chop]')) tick(engine.ctx);
+});
+
+const welcome = new Welcome({
+  onStep(name) {
+    if (name === 'sound') packBox.open();
+    else if (name === 'flip') {
+      showView('sample');
+      if (!$('flip-mood').value) $('flip-mood').value = 'dreamy late night';
+      flipBox.flip();
+    } else {
+      project.editDrums((d) => useBeat(d, 'Lo-fi chill'));
+      welcome.did('drums');
+      if (!player.playing) toggleSong();
+    }
+  },
+  onDone: () => keepSettings({ welcomed: true }),
+});
+
+const isIos = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+engine.addEventListener('statechange', () => {
+  if (!isIos || settings.silentTip || !engine.running) return;
+  keepSettings({ silentTip: true });
+  toast('No sound? Check that silent mode is off and the volume is up.', 6000);
 });
 
 // ---------- Boot ----------
@@ -973,6 +1028,9 @@ function loadFont() {
 }
 
 async function boot() {
+  const kept = await store.get('settings');
+  for (const k of Object.keys(settings)) if (typeof kept?.[k] === 'boolean') settings[k] = kept[k];
+  $('app-sounds').checked = settings.ticks;
   const saved = await upgrade(await store.get('project'));
   let restored = false;
   if (saved?.v === 2 && Array.isArray(saved.sounds)) restored = await openProject(saved);
@@ -983,6 +1041,7 @@ async function boot() {
   }
   saveEnabled = true;
   if (!restored) saveProject();
+  if (!saved && !settings.welcomed) welcome.show();
   history.reset();
   prepareSoon();
   tidyStorage();

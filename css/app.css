@@ -162,6 +162,15 @@ h2.h { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0; }
 .view-tab:focus-visible { outline-offset: -3px; }
 .view-tab[aria-pressed=true] { color: var(--ink); border-bottom-color: var(--accent); }
 
+/* First visit: three taps. */
+.welcome { display: flex; align-items: center; gap: 12px; max-width: 1360px; margin: 12px auto 0; padding: 0 12px; }
+.welcome[hidden] { display: none; }
+.welcome ol { display: flex; flex: 1 1 auto; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.welcome li { flex: 1 1 0; }
+.welcome li .btn { width: 100%; justify-content: flex-start; padding: 0 10px; white-space: nowrap; }
+.welcome b { margin-right: 6px; color: var(--accent); }
+.welcome [data-done] { color: var(--muted); text-decoration: line-through; }
+
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .bar {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px;
@@ -485,6 +494,12 @@ h3.h { margin: 0; font-size: 14px; font-weight: 600; }
 .layer { display: grid; grid-template-columns: minmax(0, 1fr) 100px auto; align-items: center; gap: 8px; font-size: 14px; }
 .layer span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Keyboard guide */
+.keys { display: grid; gap: 8px; margin: 0; font-size: 14px; }
+.keys > div { display: grid; grid-template-columns: minmax(120px, 2fr) 3fr; gap: 12px; }
+.keys dd { margin: 0; color: var(--muted); }
+kbd { padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--raised); font: inherit; font-size: 12px; }
+
 /* Starter sounds */
 .dialog.pack { width: min(720px, calc(100vw - 24px)); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -534,6 +549,11 @@ h3.h { margin: 0; font-size: 14px; font-weight: 600; }
   .brush-field select { max-width: 52vw; }
   .views { padding-inline: 12px; gap: 4px; }
   .view-tab { padding: 0 8px; }
+  .welcome { flex-wrap: wrap; gap: 4px; }
+  .welcome ol { flex: 1 1 100%; gap: 6px; }
+  .welcome li { flex: 1 1 auto; }
+  .welcome li .btn { padding: 0 8px; font-size: 13px; }
+  .welcome #welcome-close { margin-left: auto; }
   .drum-lane .track-head { gap: 2px; padding-left: 8px; }
   .drum-lane .track-name { font-size: 13px; }
   .drum-lane .btn.mute { padding: 0 5px; }

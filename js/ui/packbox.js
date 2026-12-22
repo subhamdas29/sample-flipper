@@ -12,10 +12,11 @@ export class PackBox {
       PACK.filter((p) => p.group === g).map((p) => `<button type="button" class="chip" data-pack="${p.key}" aria-pressed="false">${esc(p.name)}</button>`).join('')}</div></section>`).join('');
     const add = $('pack-add');
     const say = (t) => ($('pack-status').textContent = t);
-    $('pack-open').addEventListener('click', () => {
+    this.open = () => {
       say('Tap a sound to hear it.');
       this.el.showModal();
-    });
+    };
+    $('pack-open').addEventListener('click', this.open);
     $('pack-close').addEventListener('click', () => this.el.close());
     this.el.addEventListener('click', (e) => {
       if (e.target === this.el) this.el.close();

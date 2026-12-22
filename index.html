@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fliplab</title>
-<meta name="claude:search" content="Fliplab is a sampler, drum machine and song maker for people who do not know music theory. Chop your own sounds or the built-in ones and play the pieces from 16 pads. Program drums on a step grid, draw melodies where every note fits the mood or the sample, add effects, or describe a tune or a sound and let Claude make it. Type a mood to flip a sound into a new loop, arrange it all on several tracks, and export a WAV in a zip.">
+<meta name="claude:search" content="Fliplab is a sampler, drum machine and song maker for people who do not know music theory. Chop your own sounds or the built-in ones and play the pieces from 16 pads. Program drums on a step grid, draw melodies where every note fits the mood or the sample, add effects, or describe a tune or a sound and let Claude make it. Type a mood to flip a sound into a new loop, arrange it all on several tracks, and export it as MP3 or WAV.">
 <link rel="icon" href="data:,">
 <meta name="color-scheme" content="light dark">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -38,6 +38,15 @@
     <button type="button" class="view-tab" data-view="effects" aria-pressed="false">Effects</button>
   </div>
 </nav>
+
+<section class="welcome" id="welcome" aria-label="Start here" hidden>
+  <ol>
+    <li><button type="button" class="btn" data-welcome="sound"><b>1</b> Pick a sound</button></li>
+    <li><button type="button" class="btn" data-welcome="flip"><b>2</b> Flip it</button></li>
+    <li><button type="button" class="btn" data-welcome="drums"><b>3</b> Add drums</button></li>
+  </ol>
+  <button type="button" class="btn quiet" id="welcome-close">Skip</button>
+</section>
 
 <main class="app" id="app" data-view="sample">
   <section class="panel wave-panel" id="wave-panel" data-in="sample" aria-label="Sample">
@@ -309,6 +318,7 @@
       <p class="muted" id="export-note">Checking what this page may save.</p>
       <div class="row" id="export-row" hidden>
         <button type="button" class="btn primary" id="export-wav">Save as WAV</button>
+        <button type="button" class="btn" id="export-mp3">Save as MP3</button>
         <label class="check"><input type="checkbox" id="export-tail" checked> Let the end ring out</label>
       </div>
     </section>
@@ -324,6 +334,22 @@
       <label class="visually-hidden" for="project-code">Project text</label>
       <textarea id="project-code" rows="3" spellcheck="false" placeholder="Paste project text here"></textarea>
       <div class="row"><button type="button" class="btn" id="project-paste" disabled>Open this text</button></div>
+    </section>
+    <section class="dialog-part">
+      <h3 class="h">App sounds</h3>
+      <label class="check"><input type="checkbox" id="app-sounds" checked> Small ticks on buttons. They are never part of your song.</label>
+    </section>
+    <section class="dialog-part">
+      <h3 class="h">Keyboard</h3>
+      <dl class="keys">
+        <div><dt><kbd>1</kbd> to <kbd>4</kbd>, <kbd>Q</kbd> to <kbd>R</kbd>, <kbd>A</kbd> to <kbd>F</kbd>, <kbd>Z</kbd> to <kbd>V</kbd></dt><dd>Play the pads</dd></div>
+        <div><dt><kbd>Space</kbd></dt><dd>Play or stop the song</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Stop everything</dd></div>
+        <div><dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Undo. Add <kbd>Shift</kbd> to redo</dd></div>
+        <div><dt><kbd>Ctrl</kbd> <kbd>D</kbd></dt><dd>Duplicate what is picked in the song</dd></div>
+        <div><dt>Arrows</dt><dd>Move the clip, step or note you are on. <kbd>Shift</kbd> and arrows make a note longer or shorter</dd></div>
+        <div><dt><kbd>Delete</kbd></dt><dd>Remove it</dd></div>
+      </dl>
     </section>
     <section class="dialog-part">
       <h3 class="h">Start over</h3>

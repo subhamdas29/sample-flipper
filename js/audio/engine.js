@@ -54,6 +54,12 @@ export class Engine extends EventTarget {
   /** Create or resume the context. Must be called from a tap or key handler. */
   unlock() {
     if (!this.ctx) {
+      // Lets an iPhone play while its silent switch is on, where the browser allows it.
+      try {
+        if (navigator.audioSession) navigator.audioSession.type = 'playback';
+      } catch {
+        // Not allowed here.
+      }
       const Ctx = window.AudioContext || window.webkitAudioContext;
       this.ctx = new Ctx({ latencyHint: 'interactive' });
       this.analyser = this.ctx.createAnalyser();
