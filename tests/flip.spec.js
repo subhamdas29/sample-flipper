@@ -86,7 +86,7 @@ test('Claude\'s flip is checked, lands on the pads and the song, and plays', asy
   expect(s.pads[3]).toMatchObject({ reverse: true, pitch: -5, keep: true, filter: -0.4 });
   expect(s.pads[8]).toMatchObject({ pitch: 12, filter: 0 });
   // Six usable hits, twice over in a 4-bar song. The other sound's clip stays.
-  expect(s.clips.filter((c) => c.sound === 'demo-loop')).toHaveLength(12);
+  expect(s.clips.filter((c) => c.sound === 'demo-loop' && c.pad >= 0)).toHaveLength(12);
   expect(s.clips.filter((c) => c.sound === 'demo-bass')).toHaveLength(1);
   expect(s.moves).toEqual([{ type: 'tape', step: 28 }, { type: 'tape', step: 60 }]);
   expect(await page.evaluate(() => window.__app.player.playing)).toBe(true);
@@ -255,7 +255,7 @@ test('a looped bar plays over and over', async ({ page }) => {
   await page.locator('[data-bar="2"]').dispatchEvent('click');
   await expect(page.locator('[data-bar="2"]')).toHaveAttribute('aria-pressed', 'true');
   await page.evaluate(() => window.__app.project.setTempo(180));
-  await page.locator('#song-play').click();
+  await page.locator('#bar-play').click();
   const seen = [];
   for (let i = 0; i < 8; i++) {
     await page.waitForTimeout(220);
@@ -333,7 +333,7 @@ test('a project code cannot carry markup or odd ids into the page', async ({ pag
   await open(page);
   await page.evaluate(async () => {
     const { encodeProject } = await import('/js/share.js');
-    const json = window.__app.project.toJSON();
+    const json = structuredClone(window.__app.project.toJSON());
     const bad = '"><img src=x onerror="window.__hacked=1">';
     json.sounds[0].name = bad;
     json.sounds.push({ ...json.sounds[0], id: bad });

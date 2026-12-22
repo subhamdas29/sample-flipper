@@ -1,8 +1,8 @@
 // Stage 3: the melody grid, moods, stacks, matching a sample, and written tunes.
 import { test, expect } from '@playwright/test';
-import { open, reopen, fakeViewer } from './helpers.js';
+import { open, reopen, fakeViewer, openView } from './helpers.js';
 
-const melody = (page) => page.locator('.view-tab[data-view="melody"]').click();
+const melody = (page) => openView(page, 'melody');
 const tune = (page) => page.evaluate(() => window.__app.project.tune);
 const notes = async (page, line = 0) => (await tune(page)).parts[line].notes.map((x) => [x.n, x.s, x.len]);
 

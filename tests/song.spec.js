@@ -91,8 +91,8 @@ test('a focused clip moves with the arrow keys and goes with Delete', async ({ p
 
 test('the song plays its tracks together, shows a playhead and stops', async ({ page }) => {
   await open(page);
-  await page.locator('#song-play').click();
-  await expect(page.locator('#song-play')).toHaveText('Stop song');
+  await page.locator('#bar-play').click();
+  await expect(page.locator('#bar-play')).toHaveText('Stop');
   await page.waitForTimeout(400);
   const state = await page.evaluate(() => ({ playing: window.__app.player.playing, scheduled: window.__app.player.scheduled, pos: window.__app.player.position() }));
   expect(state.playing).toBe(true);
@@ -100,9 +100,9 @@ test('the song plays its tracks together, shows a playhead and stops', async ({ 
   await expect.poll(() => page.evaluate(() => window.__app.player.position())).toBeGreaterThan(0);
   await expect(page.locator('.playhead')).toBeVisible();
   // Space stops it when no control has focus.
-  await page.locator('#song-title').click();
+  await page.locator('#edit-title').click();
   await page.keyboard.press(' ');
-  await expect(page.locator('#song-play')).toHaveText('Play song');
+  await expect(page.locator('#bar-play')).toHaveText('Play');
   await expect(page.locator('.playhead')).toBeHidden();
 });
 

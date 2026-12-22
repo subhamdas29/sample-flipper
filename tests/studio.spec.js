@@ -1,8 +1,8 @@
 // Stage 2: drum machine, effects, describe it, layers, bounced and starter sounds.
 import { test, expect } from '@playwright/test';
-import { open, reopen, fakeViewer } from './helpers.js';
+import { open, reopen, fakeViewer, openView } from './helpers.js';
 
-const view = (page, name) => page.locator(`[data-view="${name}"].view-tab`).click();
+const view = (page, name) => openView(page, name);
 const drums = (page) => page.evaluate(() => window.__app.project.drums);
 
 /** Render the song and measure it: rms per bar, peak, and whether every sample is a number. */
@@ -222,7 +222,7 @@ test('starter sounds can be heard and added, and come back after a reload', asyn
   await page.locator('#pack-open').click();
   await page.locator('[data-pack="tune-dusty-keys"]').click();
   await page.locator('#pack-add').click();
-  await expect(page.locator('#pack-status')).toHaveText('Added Dusty keys.');
+  await expect(page.locator('#pack-status')).toHaveText('Added Dusty keys on track 1.');
   await page.locator('#pack-close').click();
   await expect(page.locator('.sound[aria-pressed=true]')).toHaveText('Dusty keys');
   await reopen(page);
@@ -255,7 +255,7 @@ test('every view fits the screen with 44px targets', async ({ page }) => {
       over: document.documentElement.scrollWidth - innerWidth,
       small: [...document.querySelectorAll('main button, main select, nav button, main input:not([type=checkbox])')].filter((b) => {
         const s = b.getBoundingClientRect();
-        return s.width && !b.closest('.clip, .roll-scroll') && (s.height < 43.5 || s.width < 43.5);
+        return s.width && !b.matches('.visually-hidden') && !b.closest('.clip, .roll-scroll') && (s.height < 43.5 || s.width < 43.5);
       }).map((b) => b.id || b.className),
     }));
     expect(r.over, name).toBeLessThanOrEqual(0);

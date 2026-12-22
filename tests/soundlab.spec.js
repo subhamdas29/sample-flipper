@@ -1,8 +1,8 @@
 // Stage 5: the sound lab. The sound of each tool is measured in tests/unit/lab.test.mjs.
 import { test, expect } from '@playwright/test';
-import { open, reopen } from './helpers.js';
+import { open, reopen, openView } from './helpers.js';
 
-const lab = (page) => page.locator('.view-tab[data-view="lab"]').click();
+const lab = (page) => openView(page, 'lab');
 const tool = (page, name) => page.locator(`[data-lab="${name}"]`).click();
 const names = (page) => page.evaluate(() => window.__app.project.sounds.map((s) => s.name));
 
@@ -45,7 +45,7 @@ test('every tool works on a pad as well as a whole sound', async ({ page }) => {
   await page.locator('#lab-source').selectOption('demo-bass|-1');
   await page.locator('#lab-hear').click();
   await expect(page.locator('#lab-status')).toContainText('same in both ears');
-  await page.locator('.view-tab[data-view="sample"]').click();
+  await openView(page, 'sample');
   await expect(page.locator('#lab')).toBeHidden();
   expect(errors).toEqual([]);
 });
@@ -63,31 +63,34 @@ for (const blobOnly of [false, true]) test(`dragging scratches live, and the scr
   await lab(page);
   await tool(page, 'scratch');
   await expect(page.locator('#lab-keep')).toBeDisabled();
-  await page.evaluate(async () => {
+  const warm = await page.evaluate(async () => {
     const { engine, labBox } = window.__app;
     await engine.unlock().resume();
-    await (await import('/js/audio/turntable.js')).warmTurntable(engine.ctx);
-    // Listen to what the needle plays.
-    const ear = engine.ctx.createAnalyser();
-    engine.master.connect(ear);
+    const live = await (await import('/js/audio/turntable.js')).warmTurntable(engine.ctx);
+    // Listen to what reaches the speakers. (A meter of our own, leading nowhere, is not always run
+    // by the browser and then hears nothing.)
     window.__loud = 0;
-    const d = new Float32Array(ear.fftSize);
-    window.__ear = setInterval(() => {
-      ear.getFloatTimeDomainData(d);
-      window.__loud = Math.max(window.__loud, ...d.map(Math.abs));
-    }, 20);
+    window.__ear = setInterval(() => (window.__loud = Math.max(window.__loud, engine.level())), 20);
     labBox.source || (await labBox.loadSource());
+    return live;
   });
+  expect(warm).toBe(true);
   await page.locator('#lab-in').scrollIntoViewIfNeeded();
   const b = await page.locator('#lab-in').boundingBox();
   const y = b.y + b.height / 2;
   await page.mouse.move(b.x + 10, y);
   await page.mouse.down();
-  for (let k = 0; k < 3; k++) {
-    await page.mouse.move(b.x + b.width * 0.5, y, { steps: 12 });
-    await page.mouse.move(b.x + 10, y, { steps: 12 });
-  }
-  await expect.poll(() => page.evaluate(() => window.__loud)).toBeGreaterThan(0.01);
+  // Keep scratching until it is heard, as a person would: only a moving needle makes sound, and a
+  // flick can be over before a busy computer has started the audio thread.
+  await expect(async () => {
+    for (const x of [b.x + b.width * 0.5, b.x + 10]) {
+      for (let i = 1; i <= 8; i++) {
+        await page.mouse.move(b.x + 10 + ((x === b.x + 10 ? 8 - i : i) / 8) * (b.width * 0.5 - 10), y);
+        await page.waitForTimeout(12);
+      }
+    }
+    expect(await page.evaluate(() => window.__loud)).toBeGreaterThan(0.01);
+  }).toPass({ timeout: 8000 });
   await page.mouse.up();
   await expect(page.locator('#lab-status')).toContainText('Recorded');
   await page.locator('#lab-keep').click();

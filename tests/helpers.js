@@ -19,6 +19,8 @@ export async function open(page) {
   await serveFont(page);
   await page.goto('/');
   await settled(page);
+  // Most tests use the finer controls, which start folded away.
+  await page.evaluate(() => ['song', 'insp'].forEach((w) => window.__app.showMore(w, true)));
   return errors;
 }
 
@@ -58,4 +60,23 @@ export function fakeViewer(page, { answer = null, delay = 0, downloads = true } 
       },
     };
   }, { answer, delay, downloads });
+}
+
+const OPENERS = {
+  sample: '.sound[aria-pressed=true]', drums: '.track-name[data-open=drums]', melody: '.track-name[data-open=tune]', effects: '#song-fx', lab: '#open-lab',
+};
+/** Open one part of the app in the editor, the way a person would. */
+export async function openView(page, name) {
+  if (name === 'lab' && !(await page.locator('#open-lab').isVisible())) await page.locator(OPENERS.sample).click();
+  if (name === 'effects' && !(await page.locator('#song-fx').isVisible())) await page.locator('#song-more').click();
+  await page.locator(OPENERS[name]).click();
+  await expect(page.locator('#app')).toHaveAttribute('data-view', name);
+  // The page glides to the editor. Wait until it rests, or positions measured now would be wrong.
+  await page.evaluate(async () => {
+    let last = -1;
+    for (let still = 0; still < 6; still = scrollY === last ? still + 1 : 0) {
+      last = scrollY;
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+  });
 }

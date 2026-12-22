@@ -61,6 +61,7 @@ test('dragging a marker moves the chop point and keeps it between its neighbours
     points: window.__app.project.points,
     duration: window.__app.buffer.duration,
   }));
+  await page.locator('#wave').scrollIntoViewIfNeeded();
   const box = await page.locator('#wave').boundingBox();
   const xOf = (t) => box.x + (t / duration) * box.width;
   const y = box.y + box.height / 2;

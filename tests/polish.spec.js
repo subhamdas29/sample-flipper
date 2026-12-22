@@ -1,6 +1,6 @@
 // Stage 4: first visit, app sounds, MP3 export, keyboard use and names for screen readers.
 import { test, expect } from '@playwright/test';
-import { open, reopen, settled, fakeViewer } from './helpers.js';
+import { open, reopen, settled, fakeViewer, openView } from './helpers.js';
 import { serveFont, serveLame } from './font.js';
 
 test('a first visit goes from nothing to a beat in three steps, once', async ({ page }) => {
@@ -47,13 +47,13 @@ test('app sounds can be turned off, and the choice is kept', async ({ page }) =>
     };
   });
   await open(page);
-  await page.locator('.view-tab[data-view="drums"]').click(); // no sound yet: audio has not started
+  await openView(page, 'drums'); // no sound yet: audio has not started
   await page.evaluate(() => window.__app.engine.unlock().resume());
   await expect.poll(() => page.evaluate(() => window.__app.engine.running)).toBe(true);
   const taps = async () => {
     const before = await page.evaluate(() => window.__sources);
-    await page.locator('.view-tab[data-view="melody"]').click();
-    await page.locator('.view-tab[data-view="drums"]').click();
+    await openView(page, 'melody');
+    await openView(page, 'drums');
     return (await page.evaluate(() => window.__sources)) - before;
   };
   expect(await taps()).toBe(2);
@@ -99,14 +99,14 @@ test('when the MP3 maker cannot load, it says so and WAV still works', async ({ 
 test('every control has a name, and tabbing shows where you are', async ({ page }) => {
   await open(page);
   for (const view of ['sample', 'drums', 'melody', 'effects', 'lab']) {
-    await page.locator(`.view-tab[data-view="${view}"]`).click();
+    await openView(page, view);
     const nameless = await page.evaluate(() => [...document.querySelectorAll('button, input, select, textarea, a[href]')]
       .filter((el) => el.checkVisibility())
       .filter((el) => !(el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent.trim() || el.labels?.length || el.getAttribute('aria-labelledby')))
       .map((el) => el.outerHTML.slice(0, 120)));
     expect(nameless, view).toEqual([]);
   }
-  await page.locator('.view-tab[data-view="sample"]').focus();
+  await page.locator('#sound-hear').focus();
   for (let i = 0; i < 6; i++) {
     await page.keyboard.press('Tab');
     const ring = await page.evaluate(() => {
