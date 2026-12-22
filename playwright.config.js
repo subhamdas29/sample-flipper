@@ -8,6 +8,7 @@ export default defineConfig({
   testIgnore: 'unit/**',
   timeout: 30_000,
   fullyParallel: true,
+  workers: 6,
   reporter: [['list']],
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,

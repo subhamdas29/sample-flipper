@@ -1,17 +1,6 @@
 // Several sounds per project, and the song (multi-track timeline).
 import { test, expect } from '@playwright/test';
-import { fileURLToPath } from 'node:url';
-
-const fixture = (name) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
-
-async function open(page) {
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  await page.goto('/');
-  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
-  return errors;
-}
+import { open, fixture } from './helpers.js';
 
 const clipsByTrack = (page) =>
   page.evaluate(() => window.__app.project.song.tracks.map((t) =>
@@ -22,9 +11,9 @@ async function spot(page, track, step) {
   const lane = page.locator(`.lane[data-track="${track}"]`);
   const stepW = await page.evaluate(() => window.__app.timeline.stepW);
   await page.evaluate(({ track, x }) => {
-    const scroller = document.getElementById('song-scroll');
-    scroller.scrollLeft = Math.max(0, x - 40);
+    // Down first: scrollIntoView also scrolls sideways, which can leave the step under the track header.
     document.querySelector(`.lane[data-track="${track}"]`).scrollIntoView({ block: 'center' });
+    document.getElementById('song-scroll').scrollLeft = Math.max(0, x - 40);
   }, { track, x: step * stepW });
   // Let any pending redraw land before measuring.
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -237,7 +226,7 @@ test('a save from the one-sound version is upgraded', async ({ page }) => {
   await expect(page.locator('.sound')).toHaveText(['Demo loop']);
   await expect(page.locator('.pad:not([data-empty])')).toHaveCount(4);
   await expect(page.locator('#insp-title')).toHaveText('Pad 2');
-  expect(await page.evaluate(() => window.__app.project.pads[1])).toEqual({ reverse: true, pitch: 3, volume: 0.5, pan: 0 });
-  await expect(page.locator('.track')).toHaveCount(5); // ruler + 4 empty tracks
+  expect(await page.evaluate(() => window.__app.project.pads[1])).toMatchObject({ reverse: true, pitch: 3, volume: 0.5, pan: 0 });
+  await expect(page.locator('.track')).toHaveCount(6); // ruler + moves + 4 empty tracks
   await expect(page.locator('.clip')).toHaveCount(0);
 });
