@@ -149,8 +149,9 @@ test('undo and redo step through changes, and a removed sound comes back', async
   await page.locator('#undo').click();
   await expect(page.locator('.sound')).toHaveText(['Demo bass', 'Demo loop']);
   await page.locator('.sound', { hasText: 'Demo loop' }).click();
+  const before = await page.evaluate(() => window.__app.engine.playCount);
   await page.keyboard.press('1');
-  expect(await page.evaluate(() => window.__app.engine.voices.size)).toBe(1);
+  expect(await page.evaluate(() => window.__app.engine.playCount)).toBe(before + 1);
 });
 
 test('moves change the mix where they are placed and nowhere else', async ({ page }) => {

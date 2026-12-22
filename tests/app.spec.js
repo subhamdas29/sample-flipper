@@ -155,13 +155,27 @@ test('the project is remembered after a reload', async ({ page }) => {
   await page.locator('[data-chop="8"]').click();
   await page.keyboard.press('2');
   await page.locator('#insp-reverse').click();
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 600)));
+  await page.evaluate(() => window.__app.saved());
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect(page.locator('#sample-name')).toHaveText('clicks.wav');
   expect(await padCounts(page)).toEqual({ total: 16, filled: 8 });
   expect(await page.evaluate(() => window.__app.project.pads[1].reverse)).toBe(true);
   await expect(page.locator('#insp-title')).toHaveText('Pad 2');
+});
+
+test('an edit is saved as soon as the page goes out of sight', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.__app.saved());
+  const reversed = await page.evaluate(async () => {
+    const store = await import('/js/store.js');
+    window.__app.project.setPad(1, { reverse: true });
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    // A read queued behind the write, well inside the usual 400 ms wait.
+    return (await store.get('project')).sounds.find((s) => s.id === window.__app.project.activeId).pads[1].reverse;
+  });
+  expect(reversed).toBe(true);
 });
 
 test('the app still works when storage is blocked', async ({ page }) => {

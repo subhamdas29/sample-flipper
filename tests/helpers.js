@@ -1,24 +1,31 @@
 import { expect } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
+import { serveFont } from './font.js';
 
 export const fixture = (name) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
+
+/** Wait until the app has started and its font is in, since a late swap moves things under a test. */
+export async function settled(page) {
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-font', /ready|none/);
+  await page.evaluate(() => document.fonts.ready);
+}
 
 /** Open the app and collect any page errors. */
 export async function open(page) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await serveFont(page);
   await page.goto('/');
-  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
-  // A late font swap moves things while a test is aiming at them.
-  await page.evaluate(() => document.fonts.ready);
+  await settled(page);
   return errors;
 }
 
 export async function reopen(page) {
-  await page.waitForTimeout(600); // saving waits 400 ms
+  await page.evaluate(() => window.__app.saved());
   await page.reload();
-  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
+  await settled(page);
 }
 
 /**

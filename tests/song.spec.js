@@ -97,7 +97,7 @@ test('the song plays its tracks together, shows a playhead and stops', async ({ 
   const state = await page.evaluate(() => ({ playing: window.__app.player.playing, scheduled: window.__app.player.scheduled, pos: window.__app.player.position() }));
   expect(state.playing).toBe(true);
   expect(state.scheduled).toBeGreaterThan(0);
-  expect(state.pos).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => window.__app.player.position())).toBeGreaterThan(0);
   await expect(page.locator('.playhead')).toBeVisible();
   // Space stops it when no control has focus.
   await page.locator('#song-title').click();
@@ -108,23 +108,26 @@ test('the song plays its tracks together, shows a playhead and stops', async ({ 
 
 test('the song scheduler loops and keeps time', async ({ page }) => {
   await open(page);
-  // One bar at the fastest tempo is 1.33 s; after 1.6 s the song has wrapped once.
-  await page.evaluate(() => {
-    const { project, player } = window.__app;
+  // One bar at the fastest tempo is 1.33 s. Measured on the audio clock, because opening the
+  // audio device takes a moment that varies from run to run.
+  const scheduled = await page.evaluate(async () => {
+    const { project, player, engine } = window.__app;
     project.setTempo(180);
     project.setBars(1);
     for (const t of project.song.tracks) t.clips = [];
     project.addClip(0, 0, 'demo-loop', 0);
     project.addClip(1, 0, 'demo-bass', 0);
     player.play();
-  });
-  await page.waitForTimeout(1600);
-  const scheduled = await page.evaluate(() => {
-    window.__app.player.stop();
-    return window.__app.player.scheduled;
+    const reach = async (seconds) => {
+      while (engine.ctx.currentTime - player.anchorTime < seconds) await new Promise((r) => setTimeout(r, 10));
+      return player.scheduled;
+    };
+    const counts = [await reach(0.8), await reach(1.5)];
+    player.stop();
+    return counts;
   });
   // Two clips on step 1, played on the first pass and again after the loop.
-  expect(scheduled).toBe(4);
+  expect(scheduled).toEqual([2, 4]);
 });
 
 test('the rendered song mixes stacked tracks and leaves muted tracks out', async ({ page }) => {
@@ -188,7 +191,7 @@ test('sounds, clips, tempo and mutes are remembered after a reload', async ({ pa
   await page.locator('#song-tempo').fill('100');
   await page.locator('#song-tempo').press('Enter');
   await page.locator('[data-mute="0"]').click();
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 700)));
+  await page.evaluate(() => window.__app.saved());
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-ready', 'true');
   await expect(page.locator('.sound')).toHaveText(['Demo bass', 'Demo loop', 'clicks.wav']);
@@ -227,6 +230,6 @@ test('a save from the one-sound version is upgraded', async ({ page }) => {
   await expect(page.locator('.pad:not([data-empty])')).toHaveCount(4);
   await expect(page.locator('#insp-title')).toHaveText('Pad 2');
   expect(await page.evaluate(() => window.__app.project.pads[1])).toMatchObject({ reverse: true, pitch: 3, volume: 0.5, pan: 0 });
-  await expect(page.locator('.track')).toHaveCount(6); // ruler + moves + 4 empty tracks
+  await expect(page.locator('.track')).toHaveCount(7); // ruler + moves + drums + 4 empty tracks
   await expect(page.locator('.clip')).toHaveCount(0);
 });
