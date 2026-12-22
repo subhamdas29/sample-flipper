@@ -33,6 +33,32 @@ export async function fetchFont() {
   }
 }
 
+const LAME = 'https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js';
+
+/** Save the MP3 encoder too. Its fingerprint is checked by the page, so a wrong file fails the test. */
+export async function fetchLame() {
+  try {
+    await readFile(`${dir}lame.js`);
+  } catch {
+    try {
+      const r = await fetch(LAME, { signal: AbortSignal.timeout(15_000) });
+      if (!r.ok) throw new Error(`${r.status}`);
+      await mkdir(dir, { recursive: true });
+      await writeFile(`${dir}lame.js`, new Uint8Array(await r.arrayBuffer()));
+    } catch (err) {
+      console.log(`The MP3 encoder could not be fetched (${err.message}); its test needs it.`);
+    }
+  }
+}
+
+export async function serveLame(page) {
+  await page.route(LAME, async (route) => {
+    const body = await readFile(`${dir}lame.js`).catch(() => null);
+    if (body) await route.fulfill({ contentType: 'text/javascript', body, headers: { 'access-control-allow-origin': '*' } });
+    else await route.continue();
+  });
+}
+
 export async function serveFont(page) {
   await page.route(/fonts\.googleapis\.com/, async (route) => {
     const body = await readFile(`${dir}inter.css`).catch(() => '');
