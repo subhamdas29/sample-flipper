@@ -31,6 +31,7 @@ import { Welcome } from './ui/welcome.js';
 import { BeatBox } from './ui/beatbox.js';
 import { Rack } from './ui/rack.js';
 import { Roll } from './ui/roll.js';
+import { LabBox } from './ui/labbox.js';
 import { PackBox } from './ui/packbox.js';
 import { packBuffer } from './audio/pack.js';
 import { useBeat, useKit, useHit, hasDrums } from './drums.js';
@@ -39,6 +40,8 @@ import { prepareNote } from './audio/notes.js';
 import { guessNotes } from './audio/key.js';
 import { loopTempo, mixDown } from './audio/analysis.js';
 import { pluginPrompt, cleanPlugin, pluginFromWords } from './plugin.js';
+import { runLabJob } from './audio/labrun.js';
+import { warmTurntable, putNeedle } from './audio/turntable.js';
 import { swellInto } from './audio/swell.js';
 import { $, esc } from './ui/dom.js';
 
@@ -156,6 +159,8 @@ function showView(name) {
   render('drums');
   render('tune');
   render('fx');
+  if (name === 'lab') labBox.update();
+  else labBox.hush();
 }
 $('view-tabs').addEventListener('click', (e) => {
   const b = e.target.closest('[data-view]');
@@ -293,6 +298,42 @@ const packBox = new PackBox({
     addMade({ name: item.name, source: 'demo', demo: item.key, tempo: item.tempo, match: !!item.tempo }, buf, single);
     history.commit();
     return null;
+  },
+});
+
+// ---------- Sound lab ----------
+function toBuffer(channels, sampleRate) {
+  const buf = new AudioBuffer({ numberOfChannels: channels.length, length: channels[0].length, sampleRate });
+  channels.forEach((c, i) => buf.copyToChannel(c, i));
+  return buf;
+}
+let labVoice = null;
+const labBox = new LabBox(project, {
+  // The whole sound untouched, or a pad as it plays.
+  async source({ sound, pad }) {
+    if (pad < 0) return buffers.get(sound) || null;
+    return buffers.has(sound) ? engine.renderPart({ sound, pad }, { tail: false }) : null;
+  },
+  run: runLabJob,
+  onHear(channels, sampleRate, onEnd) {
+    const ctx = engine.unlock();
+    labVoice?.stop();
+    player.stop();
+    labVoice = ctx.createBufferSource();
+    labVoice.buffer = toBuffer(channels, sampleRate);
+    labVoice.onended = onEnd;
+    labVoice.connect(engine.master);
+    labVoice.start();
+  },
+  onHush() {
+    labVoice?.stop();
+    labVoice = null;
+  },
+  onKeep: (name, channels, sampleRate) => addRender(name, toBuffer(channels, sampleRate), true),
+  onWarm: () => warmTurntable(engine.unlock()),
+  onNeedle(channels, start) {
+    player.stop();
+    return putNeedle(engine.unlock(), engine.master, channels, start);
   },
 });
 
@@ -499,6 +540,7 @@ function render(what) {
   const { view } = $('app').dataset;
   if (view === 'drums' && ['drums', 'sounds', 'sample', 'points'].includes(what)) beatbox.update();
   if (view === 'effects' && what !== 'drag' && what !== 'select') rack.update();
+  if (view === 'lab' && ['sounds', 'sample', 'points'].includes(what)) labBox.update();
   if (view === 'melody' && ['tune', 'sounds', 'sample', 'points'].includes(what)) roll.update();
   if (what === 'drums' || what === 'tune') timeline.request(songState());
   if (what === 'fx') {
@@ -563,7 +605,10 @@ $('wave-scroll').addEventListener('input', (e) => {
 });
 $('stop').addEventListener('click', () => engine.stopAll());
 
-$('stop').addEventListener('click', () => player.stop());
+$('stop').addEventListener('click', () => {
+  player.stop();
+  labBox.hush();
+});
 
 const chopMode = (b) => (/^\d+$/.test(b.dataset.chop) ? Number(b.dataset.chop) : b.dataset.chop);
 
@@ -630,6 +675,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     engine.stopAll();
     player.stop();
+    labBox.hush();
     return;
   }
   const onControl = t instanceof HTMLElement && t.closest('button, select, input, label, a');
@@ -1056,7 +1102,7 @@ const ready = boot().catch((err) => {
 
 // Handle for tests and debugging in the console.
 window.__app = {
-  engine, project, player, wave, timeline, beatbox, roll, rack, packBox, showView, saved: store.flushAll, ready, chop, analysisRanIn, history, flipBox,
+  engine, project, player, wave, timeline, beatbox, roll, rack, packBox, labBox, showView, saved: store.flushAll, ready, chop, analysisRanIn, history, flipBox,
   get buffer() { return buffer; },
   get analysis() { return analyses.get(project.activeId); },
   renderSong: (o) => renderSong(project, engine.sounds, o),

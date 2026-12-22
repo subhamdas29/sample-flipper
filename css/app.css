@@ -139,11 +139,11 @@ h2.h { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0; }
 
 /* One part of the app at a time, above the song. */
 .app[data-view=drums] { grid-template-areas: "drums" "song"; }
-.app[data-view=effects] { grid-template-areas: "rack" "song"; }
+.app[data-view=effects], .app[data-view=lab] { grid-template-areas: "rack" "song"; }
 .app[data-view=melody] { grid-template-areas: "tune" "song"; }
 .app:not([data-view=sample]) { grid-template-columns: minmax(0, 1fr); }
 .drums-panel { grid-area: drums; }
-.rack-panel { grid-area: rack; }
+.rack-panel, .lab-panel { grid-area: rack; }
 .tune-panel { grid-area: tune; }
 .panel[hidden], .field[hidden], .check[hidden], .seg[hidden], .btn[hidden] { display: none; }
 .views {
@@ -494,6 +494,16 @@ h3.h { margin: 0; font-size: 14px; font-weight: 600; }
 .layer { display: grid; grid-template-columns: minmax(0, 1fr) 100px auto; align-items: center; gap: 8px; font-size: 14px; }
 .layer span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* Sound lab */
+.lab-body .field:only-child { grid-column: 1 / -1; }
+.lab-body { display: grid; gap: 12px; padding: 12px; }
+.lab-body .chip { min-height: var(--tap); }
+.lab-status { margin: 0; font-size: 14px; }
+.lab-wave { display: block; width: 100%; height: 72px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
+.chips[hidden], .lab-wave[hidden], .lab-body .row:not(:has(> :not([hidden]))) { display: none; }
+.lab-wave[data-touch] { height: 160px; touch-action: none; cursor: grab; }
+.lab-wave[data-touch]:active { cursor: grabbing; }
+
 /* Keyboard guide */
 .keys { display: grid; gap: 8px; margin: 0; font-size: 14px; }
 .keys > div { display: grid; grid-template-columns: minmax(120px, 2fr) 3fr; gap: 12px; }
@@ -548,7 +558,7 @@ kbd { padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 3px
   .sounds { padding: 8px 10px; }
   .brush-field select { max-width: 52vw; }
   .views { padding-inline: 12px; gap: 4px; }
-  .view-tab { padding: 0 8px; }
+  .view-tab { padding: 0 6px; }
   .welcome { flex-wrap: wrap; gap: 4px; }
   .welcome ol { flex: 1 1 100%; gap: 6px; }
   .welcome li { flex: 1 1 auto; }
