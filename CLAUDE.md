@@ -16,7 +16,7 @@ A music app that runs as a Claude artifact (a sandboxed web page on claude.ai), 
 1. Sample flipper - done: sounds, 16 pads with per-pad controls, auto-chop, song view, moves, Flip it, undo, export, Copy project.
 2. Drums and effects - done: drum machine, drum synths, kits and beats, starter sounds, effect chains on any part, Describe it, layered pads, pads and songs turned into new sounds.
 3. Piano roll without theory - done: three lines of notes, moods, fitting notes only, stacks, Match my sample, tunes written by Claude or by chance.
-4. Polish and launch.
+4. Polish - done: first-visit steps, app sounds, MP3 export, keyboard guide, silent-mode tip. Launch (sharing the link) is up to Subham.
 5. Sound lab.
 
 Each stage has its own branch and pull request. Real-device checks (iPhone, a second account, signed out) are still to do by hand.
@@ -74,6 +74,8 @@ js/audio/key.js         Best guess at the notes a sound is built from. Pure, run
 js/audio/fx.js          Builds a chain of effects from its settings; shared by live and offline
 js/audio/swell.js       "Swell into it": backwards echo that rises into the sound
 js/audio/features.js    Plain description of each chop (length, loudness, brightness) for Flip it
+js/audio/mp3.js         MP3 export with lamejs, loaded on demand, pinned and fingerprint-checked
+js/audio/ticks.js       The app's own small sounds, never part of the song
 js/audio/zip.js         Minimal ZIP writer for export
 js/audio/decode.js      File to AudioBuffer, 90 s cap, mono/stereo handling
 js/audio/demo.js        Code-made demo loop and demo bass (CC0, no files)
@@ -91,6 +93,7 @@ js/ui/project.js        Project dialog: export, song to sound, copy, paste, new
 js/ui/beatbox.js        Drum machine view: step grid, step editor, row settings
 js/ui/roll.js           Melody view: note grid, stacks, moods, writing
 js/ui/rack.js           Effects view: what they are on, the chain, Describe it, saved chains
+js/ui/welcome.js        First visit: Pick a sound, Flip it, Add drums
 js/ui/packbox.js        Starter sounds dialog
 js/ui/waveform.js       Canvas waveform: zoom, scroll, draggable chop markers
 js/ui/pads.js           16-pad grid, keyboard map, per-pad mini waveforms
@@ -102,7 +105,7 @@ sounds/CREDITS.md       Licence and source of every shipped sound
 scripts/serve.mjs       Zero-dependency static server
 scripts/check.mjs       Repo checks: no emojis, allowed CDNs only, no theory words
 scripts/shot.mjs        Quick phone and desktop screenshots while building
-tests/font.js           Saves the app's font once per run so tests do not need the network
+tests/font.js           Saves the app's font and the MP3 encoder once so tests do not need the network each time
 scripts/make-fixtures.mjs  Writes test WAV files into tests/fixtures
 tests/                  Playwright specs
 tests/unit/             Node unit tests (node --test): analysis accuracy, stretch, zip, share codes, flip plans
@@ -194,3 +197,7 @@ Newest last. Add a line whenever a technical or design choice is made.
 - 2026-12-22: Match my sample folds strong frequencies onto twelve notes and compares them with listening profiles. Tunes score above 0.8 and beats alone below 0.7, so under 0.74 it says it found nothing. 24 of 24 made-up tunes matched, half of them under drums.
 - 2026-12-22: Human feel is worked out from each note's place, not from chance, so an export matches playback.
 - 2026-12-22: Claude writes tunes as counts from the home note, so its answer always fits the mood after clamping. A failed answer gives a random tune and says so.
+- 2026-12-22: MP3 export uses lamejs 1.2.1 (LGPL-3.0, unmodified) from jsdelivr, loaded only on the first MP3 export, with an integrity hash. 192 kbps, encoded in slices so the page stays responsive. If the viewer refuses .mp3, the MP3 goes out in a zip.
+- 2026-12-22: The first visit shows three buttons that do the real thing (Pick a sound, Flip it, Add drums). They go away when all three are done or on Skip, and never return on that device.
+- 2026-12-22: App sounds are one soft tick on switches and a sweep on a flip. They stay silent while the song plays, go straight to the speakers and can be turned off in Project.
+- 2026-12-22: iPhones get `audioSession.type = 'playback'` where supported, plus one tip about silent mode.

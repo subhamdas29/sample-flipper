@@ -8,7 +8,8 @@ Upload any sound, chop it onto 16 pads, flip it (reverse, pitch, speed, filters,
 - Stage 1, sample flipper: done. Several sounds per project, auto-chop, 16 pads with their own pitch, speed, trim, fades, loop and filter, a multi-track song with moves (sweeps, stutter, half time, tape stop), Flip it with Claude or by chance, undo, WAV export in a zip, and Copy project.
 - Stage 2, drums and effects: done. A step drum machine with kits and ready-made beats, 66 starter sounds, 14 effects that chain on any part, effects made from a description, layered pads, and pads or whole songs turned into new sounds.
 - Stage 3, melodies: done. A note grid where every note fits, six moods, stacks of notes under one tap, matching the notes to your sample, and tunes written by Claude or by chance.
-- Next: polish, sound lab.
+- Stage 4, polish: done. Three first steps, small app sounds, MP3 export, keyboard guide.
+- Next: sound lab.
 
 ## Run it locally
 
