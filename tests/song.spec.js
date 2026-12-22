@@ -230,6 +230,6 @@ test('a save from the one-sound version is upgraded', async ({ page }) => {
   await expect(page.locator('.pad:not([data-empty])')).toHaveCount(4);
   await expect(page.locator('#insp-title')).toHaveText('Pad 2');
   expect(await page.evaluate(() => window.__app.project.pads[1])).toMatchObject({ reverse: true, pitch: 3, volume: 0.5, pan: 0 });
-  await expect(page.locator('.track')).toHaveCount(7); // ruler + moves + drums + 4 empty tracks
+  await expect(page.locator('.track')).toHaveCount(8); // ruler + moves + drums + melody + 4 empty tracks
   await expect(page.locator('.clip')).toHaveCount(0);
 });

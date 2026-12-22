@@ -52,8 +52,8 @@ test('a ready-made beat plays by itself, then under the song except in skipped b
   await expect(page.locator('.step[data-now]').first()).toBeAttached();
   await page.locator('#drum-play').click();
   await expect(page.locator('.step[data-now]')).toHaveCount(0);
-  await page.locator('[data-drum-bar="1"]').dispatchEvent('click');
-  await expect(page.locator('[data-drum-bar="1"]')).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('[data-loop="drums"][data-at="1"]').dispatchEvent('click');
+  await expect(page.locator('[data-loop="drums"][data-at="1"]')).toHaveAttribute('aria-pressed', 'false');
   const m = await measure(page);
   expect(m.finite).toBe(true);
   expect(m.bars[0]).toBeGreaterThan(0.05);
@@ -245,15 +245,16 @@ test('reverb rings out past the end of an export, and only as long as it needs',
 
 test('every view fits the screen with 44px targets', async ({ page }) => {
   await open(page);
-  for (const name of ['drums', 'effects']) {
+  for (const name of ['drums', 'melody', 'effects']) {
     await view(page, name);
     if (name === 'drums') await page.locator('#drum-edit').click();
+    else if (name === 'melody') await page.locator('[data-line="1"]').click();
     else for (const t of ['filter', 'delay']) await page.locator('#rack-add').selectOption(t);
     const r = await page.evaluate(() => ({
       over: document.documentElement.scrollWidth - innerWidth,
       small: [...document.querySelectorAll('main button, main select, nav button, main input:not([type=checkbox])')].filter((b) => {
         const s = b.getBoundingClientRect();
-        return s.width && !b.closest('.clip') && (s.height < 43.5 || s.width < 43.5);
+        return s.width && !b.closest('.clip, .roll-scroll') && (s.height < 43.5 || s.width < 43.5);
       }).map((b) => b.id || b.className),
     }));
     expect(r.over, name).toBeLessThanOrEqual(0);
