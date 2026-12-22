@@ -14,7 +14,7 @@ A music app that runs as a Claude artifact (a sandboxed web page on claude.ai), 
 
 0. Test build of risky platform parts (`lab/`) - passing locally and as owner in the Claude Android app; second-account and signed-out runs pending, see `docs/stage-0-results.md`.
 1. Sample flipper - done: sounds, 16 pads with per-pad controls, auto-chop, song view, moves, Flip it, undo, export, Copy project.
-2. Drums and effects.
+2. Drums and effects - done: drum machine, drum synths, kits and beats, starter sounds, effect chains on any part, Describe it, layered pads, pads and songs turned into new sounds.
 3. Piano roll without theory.
 4. Polish and launch.
 5. Sound lab.
@@ -54,12 +54,22 @@ js/store.js             IndexedDB auto-save, all calls guarded
 js/history.js           Undo and redo as project snapshots
 js/flip.js              Flip it: prompt, cleaning Claude's answer, random plan, applying a plan
 js/claude.js            Guarded access to the viewer's sample and downloads capabilities
+js/drums.js             The beat: rows, steps, kits, ready-made beats, cleaning
+js/drumkit.js           55 starter hits, 5 kits, 5 beats as data
+js/effects.js           The 14 effects as data: knobs, presets, ready-made chains, cleaning
+js/plugin.js            Describe it: prompt, cleaning Claude's answer, word-matched fallback
 js/share.js             Copy project: project to text (FLIPLAB1:) and back, validated
 js/audio/engine.js      AudioContext and live pad voices
 js/audio/voice.js       One chop with its pad settings, ready to play; shared by live and offline
 js/audio/mixer.js       Track buses, moves, master level and limiter; shared by live and offline
 js/audio/stretch.js     Time-stretch without pitch change (WSOLA) and seamless loop seams
-js/audio/worklets.js    Audio worklet for stutter, half time, double time and tape stop
+js/audio/worklets.js    Audio worklets: moves (stutter, half and double time, tape stop), crush, punch
+js/audio/drums.js       13 drum synths. Pure, runs in Node
+js/audio/synths.js      7 pitched instruments. Pure, runs in Node
+js/audio/pack.js        Starter sounds: beats, tunes and hits, rendered on demand
+js/audio/beat.js        Plays drum rows: rolls, hat choke, sliding 808
+js/audio/fx.js          Builds a chain of effects from its settings; shared by live and offline
+js/audio/swell.js       "Swell into it": backwards echo that rises into the sound
 js/audio/features.js    Plain description of each chop (length, loudness, brightness) for Flip it
 js/audio/zip.js         Minimal ZIP writer for export
 js/audio/decode.js      File to AudioBuffer, 90 s cap, mono/stereo handling
@@ -74,7 +84,10 @@ js/ui/dom.js            Small helpers: lookup, escaping, two-tap buttons, slider
 js/ui/strip.js          Settings of the selected clip, track or move under the song
 js/ui/moves.js          Row of moves: hold to try, tap to choose for placing
 js/ui/flipbox.js        Flip it form
-js/ui/project.js        Project dialog: export, copy, paste, new
+js/ui/project.js        Project dialog: export, song to sound, copy, paste, new
+js/ui/beatbox.js        Drum machine view: step grid, step editor, row settings
+js/ui/rack.js           Effects view: what they are on, the chain, Describe it, saved chains
+js/ui/packbox.js        Starter sounds dialog
 js/ui/waveform.js       Canvas waveform: zoom, scroll, draggable chop markers
 js/ui/pads.js           16-pad grid, keyboard map, per-pad mini waveforms
 js/ui/inspector.js      Selected pad controls (reverse, loop, pitch, speed, trim, fades, filter, volume, pan)
@@ -85,6 +98,7 @@ sounds/CREDITS.md       Licence and source of every shipped sound
 scripts/serve.mjs       Zero-dependency static server
 scripts/check.mjs       Repo checks: no emojis, allowed CDNs only, no theory words
 scripts/shot.mjs        Quick phone and desktop screenshots while building
+tests/font.js           Saves the app's font once per run so tests do not need the network
 scripts/make-fixtures.mjs  Writes test WAV files into tests/fixtures
 tests/                  Playwright specs
 tests/unit/             Node unit tests (node --test): analysis accuracy, stretch, zip, share codes, flip plans
@@ -162,3 +176,12 @@ Newest last. Add a line whenever a technical or design choice is made.
 - 2026-12-22: Copy project holds settings and names, not audio. A missing sound opens as a silent stand-in and fills in when a file of the same name is added.
 - 2026-12-22: Save format stays v2; new fields are optional and checked on load.
 - 2026-12-22: `ui: {claims: "all"}` hides the viewer's own share row, so the header carries the viewer's people, comment and share elements.
+- 2026-12-22: The app has views (Sample, Drums, Effects) in a bar that stays at the top with one Play button. The song is always below the view.
+- 2026-12-22: Drums are one looping beat of 1, 2 or 4 bars under the song, switched on or off per song bar, rather than drum clips. Step loudness, roll, pitch, timing and slide are edited in "Edit steps" mode, so a plain tap always switches a step.
+- 2026-12-22: Drums, instruments and starter sounds are synthesised in code when needed. Nothing to download or license. Starter sounds save only their name and are made again on load.
+- 2026-12-22: Effects are plain data (type, on, whole-number knobs) and one `Chain` builds them for live and offline. They sit on the mix, all drums, a drum row, a track or a pad, up to 8 each.
+- 2026-12-22: A ready-made beat sets the song tempo only when the song has no clips; otherwise it says its usual tempo.
+- 2026-12-22: Sounds made in the app (a pad, a swell, the whole song) are stored as WAV bytes like uploads.
+- 2026-12-22: The font loads after the app has started, so a slow connection cannot hold the app up. Tests serve a saved copy of it.
+- 2026-12-22: Messages that arrive within 1.5 s of each other are shown together, so one no longer hides another.
+- 2026-12-22: Changes save 0.4 s after an edit, or at once when the page goes out of sight, since phones may close it then.
