@@ -55,6 +55,8 @@ export class Pads {
       const s = project.pads[i];
       const flags = [];
       if (s.reverse) flags.push('Rev');
+      if (s.loop) flags.push('Loop');
+      if (s.speed !== 1) flags.push(`${s.speed}x`);
       if (s.pitch) flags.push(`${s.pitch > 0 ? '+' : '\u2212'}${Math.abs(s.pitch)}`);
       b.querySelector('.pad-flag').textContent = flags.join(' ');
     });

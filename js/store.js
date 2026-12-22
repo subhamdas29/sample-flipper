@@ -68,6 +68,14 @@ export async function remove(key) {
   }
 }
 
+export async function keys() {
+  try {
+    return (await run('readonly', (s) => s.getAllKeys())) || [];
+  } catch {
+    return [];
+  }
+}
+
 /** Debounced saver: call it as often as you like, it writes at most every `wait` ms. */
 export function debounced(key, getValue, wait = 400) {
   let timer = null;

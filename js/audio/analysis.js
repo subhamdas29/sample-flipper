@@ -357,3 +357,14 @@ export function analyse(channels, sampleRate, options = {}) {
   for (let i = 0; i < leadEnd; i++) lead = Math.max(lead, Math.abs(mono[i]));
   return { hits, ...beat, duration: mono.length / sampleRate, peak, leadLevel: peak ? lead / peak : 0 };
 }
+
+/**
+ * A loop usually lasts a whole number of bars. When a measured tempo is nearly right for that,
+ * use the exact one, so loops line up instead of drifting.
+ */
+export function loopTempo(tempo, duration) {
+  if (!tempo || !duration) return tempo || 0;
+  const beats = Math.round((duration * tempo) / 60 / 4) * 4;
+  const exact = beats ? (beats * 60) / duration : 0;
+  return exact && Math.abs(exact / tempo - 1) < 0.03 ? exact : tempo;
+}

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fliplab</title>
-<meta name="claude:search" content="Fliplab is a sampler and song maker for chopping and flipping sounds without needing music theory. Add several sounds to one project, chop each automatically by hits or beats or into equal parts, and play the chops from 16 pads by tap or keyboard. Each pad can be reversed, pitched, panned and set louder or quieter. Then build a song on a multi-track timeline: place clips of chops or whole sounds on tracks, stack them, move them, mute tracks and play everything together in a loop. A clean, hardware-style beat making tool, like an MPC with a playlist view in the spirit of FL Studio.">
+<meta name="claude:search" content="Fliplab is a sampler and song maker for chopping and flipping sounds without knowing music theory. Add your own sounds, chop them by hits or beats, and play the pieces from 16 pads, each with its own pitch, speed, trim, loop and filter. Build a song on several tracks with stutters, filter sweeps and tape stops, or type a mood and let Claude flip the sound into a new loop. Songs export as WAV in a zip.">
 <link rel="icon" href="data:,">
 <meta name="color-scheme" content="light dark">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -20,15 +20,23 @@
   </div>
   <div class="top-actions">
     <div class="meter" aria-hidden="true"><span id="meter-fill"></span></div>
+    <button class="btn icon" id="undo" type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H6"/></svg></button>
+    <button class="btn icon" id="redo" type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3 3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H10"/></svg></button>
     <button class="btn" id="stop" type="button" title="Stop all (Esc)">Stop</button>
-    <label class="btn primary" for="file" id="file-label">Add sound</label>
-    <input id="file" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac" class="visually-hidden">
+    <button class="btn" id="project-open" type="button">Project</button>
+    <claude-people></claude-people><claude-comment></claude-comment><claude-share></claude-share>
   </div>
 </header>
 
 <main class="app">
   <section class="panel wave-panel" id="wave-panel" aria-label="Sample">
-    <div class="sounds" id="sounds"></div>
+    <div class="sounds">
+      <div class="sounds-list" id="sounds"></div>
+      <label class="btn primary" for="file" id="file-label">Add sound</label>
+      <input id="file" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac" class="visually-hidden">
+    </div>
     <div class="bar">
       <div class="sample-info">
         <strong id="sample-name">Loading</strong>
@@ -63,6 +71,24 @@
     <p class="note">Drag a line to move a chop point. Tap a chop to hear it. Use sounds you made or have the rights to.</p>
   </section>
 
+  <section class="panel flip-panel" aria-labelledby="flip-title">
+    <form class="flip-form" id="flip-form">
+      <label class="h" id="flip-title" for="flip-mood">Flip it</label>
+      <input type="text" id="flip-mood" maxlength="120" autocomplete="off" placeholder="A mood, like dreamy late night">
+      <button type="submit" class="btn primary" id="flip-go">Flip it</button>
+      <button type="button" class="btn" id="flip-random" title="A new version by chance, without Claude">Random flip</button>
+    </form>
+    <div class="flip-more">
+      <div class="moods" role="group" aria-label="Mood ideas">
+        <button type="button" class="chip" data-mood="dreamy late night">dreamy late night</button>
+        <button type="button" class="chip" data-mood="angry drill">angry drill</button>
+        <button type="button" class="chip" data-mood="happy summer">happy summer</button>
+        <button type="button" class="chip" data-mood="dusty and slow">dusty and slow</button>
+      </div>
+      <p class="muted flip-status" id="flip-status" role="status">Rebuilds this sound into a new loop. Undo brings the old one back.</p>
+    </div>
+  </section>
+
   <section class="panel pads-panel" aria-label="Pads">
     <div class="bar">
       <h2 class="h">Pads</h2>
@@ -81,22 +107,10 @@
       <div class="insp-actions">
         <button type="button" class="btn primary" id="insp-play">Play</button>
         <button type="button" class="btn toggle" id="insp-reverse" aria-pressed="false">Reverse</button>
-        <button type="button" class="btn" id="insp-focus">Zoom to chop</button>
+        <button type="button" class="btn toggle" id="insp-loop" aria-pressed="false" title="Keep going until tapped again">Loop</button>
+        <button type="button" class="btn" id="insp-focus" title="Show this chop up close">Zoom in</button>
       </div>
-      <div class="field">
-        <div class="field-row"><label for="insp-pitch">Pitch</label><output id="insp-pitch-out" for="insp-pitch">Original</output></div>
-        <input type="range" id="insp-pitch" min="-12" max="12" step="1" value="0">
-        <div class="ends" aria-hidden="true"><span>Lower and slower</span><span>Higher and faster</span></div>
-      </div>
-      <div class="field">
-        <div class="field-row"><label for="insp-volume">Volume</label><output id="insp-volume-out" for="insp-volume">80%</output></div>
-        <input type="range" id="insp-volume" min="0" max="100" step="1" value="80">
-      </div>
-      <div class="field">
-        <div class="field-row"><label for="insp-pan">Pan</label><output id="insp-pan-out" for="insp-pan">Center</output></div>
-        <input type="range" id="insp-pan" min="-100" max="100" step="1" value="0">
-        <div class="ends" aria-hidden="true"><span>Left</span><span>Right</span></div>
-      </div>
+      <div class="fields" id="insp-fields"></div>
       <button type="button" class="btn quiet" id="insp-reset">Reset pad</button>
     </div>
   </aside>
@@ -110,11 +124,14 @@
           <input type="number" id="song-tempo" inputmode="numeric" min="60" max="180" step="1" value="92"></label>
         <label class="field-inline" for="song-bars">Length
           <select id="song-bars"></select></label>
+        <label class="field-inline swing-field" for="song-swing" title="Holds back every second step">Swing
+          <input type="range" id="song-swing" min="0" max="100" step="1" value="0"><output id="song-swing-out" for="song-swing">0%</output></label>
       </div>
       <div class="song-tools">
         <label class="field-inline brush-field" for="brush">Place
           <select id="brush"></select></label>
-        <button type="button" class="btn" id="song-delete" disabled>Delete clip</button>
+        <button type="button" class="btn" id="song-duplicate" title="Copy the clip to right after it (Ctrl+D)" disabled>Duplicate</button>
+        <button type="button" class="btn" id="song-delete" disabled>Delete</button>
         <button type="button" class="btn" id="song-add-track">Add track</button>
         <div class="seg" role="group" aria-label="Song zoom">
           <button type="button" class="seg-btn icon" id="song-zoom-out" aria-label="Zoom the song out">
@@ -126,10 +143,39 @@
         </div>
       </div>
     </div>
+    <div class="moves" id="moves" role="group" aria-label="Moves for the whole mix"></div>
     <div class="song-scroll" id="song-scroll"></div>
-    <p class="note">Tap an empty spot on a track to place what is chosen in Place. Drag a clip to move it, onto another track too. Clips stack and play together, and follow their pad's settings. Space plays the song.</p>
+    <div class="strip" id="strip"></div>
   </section>
 </main>
+
+<dialog class="dialog" id="project-dialog" aria-labelledby="project-title">
+  <div class="bar"><h2 class="h" id="project-title">Project</h2>
+    <button type="button" class="btn quiet" id="project-close">Close</button></div>
+  <div class="dialog-body">
+    <section class="dialog-part">
+      <h3 class="h">Save the song</h3>
+      <p class="muted" id="export-note">Checking what this page may save.</p>
+      <div class="row" id="export-row" hidden>
+        <button type="button" class="btn primary" id="export-wav">Save as WAV</button>
+        <label class="check"><input type="checkbox" id="export-tail" checked> Let the end ring out</label>
+      </div>
+    </section>
+    <section class="dialog-part">
+      <h3 class="h">Move it to another device</h3>
+      <p class="muted">Copies the project as text. Your own sound files are not inside, so add them again on the other side.</p>
+      <div class="row"><button type="button" class="btn" id="project-copy">Copy project</button></div>
+      <label class="visually-hidden" for="project-code">Project text</label>
+      <textarea id="project-code" rows="3" spellcheck="false" placeholder="Paste project text here"></textarea>
+      <div class="row"><button type="button" class="btn" id="project-paste" disabled>Open this text</button></div>
+    </section>
+    <section class="dialog-part">
+      <h3 class="h">Start over</h3>
+      <div class="row"><button type="button" class="btn" id="project-new">New project</button></div>
+    </section>
+    <p class="status" id="project-status" role="status"></p>
+  </div>
+</dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
