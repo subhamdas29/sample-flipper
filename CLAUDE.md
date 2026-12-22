@@ -13,13 +13,13 @@ A music app that runs as a Claude artifact (a sandboxed web page on claude.ai), 
 ## Stages
 
 0. Test build of risky platform parts (`lab/`) - passing locally and as owner in the Claude Android app; second-account and signed-out runs pending, see `docs/stage-0-results.md`.
-1. Sample flipper (ship first) - in progress. Done: audio engine, upload, waveform, 16 pads, auto-chop by hits and beats, several sounds per project, song timeline (tracks of clips played together).
-2. Drums and effects.
-3. Piano roll without theory.
-4. Polish and launch.
-5. Sound lab.
+1. Sample flipper - done: sounds, 16 pads with per-pad controls, auto-chop, song view, moves, Flip it, undo, export, Copy project.
+2. Drums and effects - done: drum machine, drum synths, kits and beats, starter sounds, effect chains on any part, Describe it, layered pads, pads and songs turned into new sounds.
+3. Piano roll without theory - done: three lines of notes, moods, fitting notes only, stacks, Match my sample, tunes written by Claude or by chance.
+4. Polish - done: first-visit steps, app sounds, MP3 export, keyboard guide, silent-mode tip. Launch (sharing the link) is up to Subham.
+5. Sound lab - done: cloud, tiny loop, wave sweep, talking synth, scratch, take away, found sound. Results are kept as new sounds.
 
-Stage 1 remaining, in order: per-pad speed/trim/fade/loop and time-stretch (Tone.js GrainPlayer, so whole-sound clips can follow the song tempo), song view growth (swing, clip trim, copy/paste and duplicate, track rename and volume, loop a range; the old 1 to 4 bar pattern lane is folded into this), whole-flip tools (filter sweep, stutter, half/double time, tape stop), "Flip it" with Claude plus random fallback, export (zip holding a WAV, MP3 later), "Copy project" code, phone testing, publish.
+Each stage has its own branch and pull request. Real-device checks (iPhone, a second account, signed out) are still to do by hand.
 
 ## Hard platform rules
 
@@ -39,7 +39,7 @@ Stage 1 remaining, in order: per-pad speed/trim/fade/loop and time-stretch (Tone
 - No emojis anywhere: UI, copy, code comments, commits, docs. `npm run check` enforces this.
 - No AI-template looks: no purple gradients, glassmorphism, glows, hero sections, cards with accent bars, monospace eyebrows.
 - No music theory words in the UI (no key names, chord symbols, "BPM" as a main label, "semitone", "scale", "octave"). Use plain words: "higher/lower", "faster/slower", "steps". `npm run check` scans `index.html` and `js/ui/` for a banned list.
-- 44px minimum touch targets. Works at 360px wide and on desktop. One exception: song clips are as wide as they sound (they are 45px tall, and zoom makes them wider). Visible focus. Respects `prefers-reduced-motion`.
+- 44px minimum touch targets. Works at 360px wide and on desktop. Two exceptions: song clips are as wide as they sound (they are 45px tall, and zoom makes them wider), and rows of the melody grid are 30px tall so two full runs of notes fit on a phone. Visible focus. Respects `prefers-reduced-motion`.
 - Pads must feel instant: trigger on `pointerdown`, not `click`; visual feedback in the same frame.
 
 ## Structure
@@ -51,7 +51,39 @@ js/config.js            APP_NAME, limits, key map, defaults
 js/main.js              Boots the app, wires UI to the engine and state
 js/state.js             Project state: sounds (each with chops and 16 pads), song (tracks of clips), brush; change events
 js/store.js             IndexedDB auto-save, all calls guarded
-js/audio/engine.js      AudioContext, master bus, pad voices, offline render
+js/history.js           Undo and redo as project snapshots
+js/flip.js              Flip it: prompt, cleaning Claude's answer, random plan, applying a plan
+js/claude.js            Guarded access to the viewer's sample and downloads capabilities
+js/drums.js             The beat: rows, steps, kits, ready-made beats, cleaning
+js/drumkit.js           55 starter hits, 5 kits, 5 beats as data
+js/tune.js              The melody part: moods, stacks, fitting notes, random tunes, prompt, cleaning
+js/effects.js           The 14 effects as data: knobs, presets, ready-made chains, cleaning
+js/plugin.js            Describe it: prompt, cleaning Claude's answer, word-matched fallback
+js/share.js             Copy project: project to text (FLIPLAB1:) and back, validated
+js/audio/engine.js      AudioContext and live pad voices
+js/audio/voice.js       One chop with its pad settings, ready to play; shared by live and offline
+js/audio/mixer.js       Track buses, moves, master level and limiter; shared by live and offline
+js/audio/stretch.js     Time-stretch without pitch change (WSOLA) and seamless loop seams
+js/audio/worklets.js    Audio worklets: moves (stutter, half and double time, tape stop), crush, punch
+js/audio/drums.js       13 drum synths. Pure, runs in Node
+js/audio/synths.js      7 pitched instruments. Pure, runs in Node
+js/audio/pack.js        Starter sounds: beats, tunes and hits, rendered on demand
+js/audio/beat.js        Plays drum rows: rolls, hat choke, sliding 808
+js/audio/notes.js       Plays melody notes from instruments or your own chop
+js/audio/key.js         Best guess at the notes a sound is built from. Pure, runs in Node
+js/lab.js               The 7 sound lab tools as data: controls, ready-made scratches, cleaning
+js/audio/lab.js         The sound lab tools as pure functions. Runs in a worker or Node
+js/audio/lab.worker.js  Worker wrapper for lab.js
+js/audio/labrun.js      Worker client with main-thread fallback
+js/audio/scratch.js     Needle on a record; shared by the live worklet and the offline render
+js/audio/scratch.worklet.js  Live scratching on the audio thread
+js/audio/turntable.js   Loads the scratch worklet and drives it from a drag
+js/audio/fx.js          Builds a chain of effects from its settings; shared by live and offline
+js/audio/swell.js       "Swell into it": backwards echo that rises into the sound
+js/audio/features.js    Plain description of each chop (length, loudness, brightness) for Flip it
+js/audio/mp3.js         MP3 export with lamejs, loaded on demand, pinned and fingerprint-checked
+js/audio/ticks.js       The app's own small sounds, never part of the song
+js/audio/zip.js         Minimal ZIP writer for export
 js/audio/decode.js      File to AudioBuffer, 90 s cap, mono/stereo handling
 js/audio/demo.js        Code-made demo loop and demo bass (CC0, no files)
 js/audio/song.js        Song player (look-ahead scheduler, per-track buses) and offline song render
@@ -60,18 +92,31 @@ js/audio/analysis.js    Hit detection (spectral flux), tempo, beat grid. Pure, r
 js/audio/analysis.worker.js  Worker wrapper for analysis.js
 js/audio/analyser.js    Worker client with main-thread fallback
 js/audio/wav.js         WAV encoder (16-bit PCM)
+js/ui/dom.js            Small helpers: lookup, escaping, two-tap buttons, slider fields
+js/ui/strip.js          Settings of the selected clip, track or move under the song
+js/ui/moves.js          Row of moves: hold to try, tap to choose for placing
+js/ui/flipbox.js        Flip it form
+js/ui/project.js        Project dialog: export, song to sound, copy, paste, new
+js/ui/beatbox.js        Drum machine view: step grid, step editor, row settings
+js/ui/roll.js           Melody view: note grid, stacks, moods, writing
+js/ui/rack.js           Effects view: what they are on, the chain, Describe it, saved chains
+js/ui/welcome.js        First visit: Pick a sound, Flip it, Add drums
+js/ui/labbox.js         Sound lab view: tools, sliders, scratching, keeping results
+js/ui/packbox.js        Starter sounds dialog
 js/ui/waveform.js       Canvas waveform: zoom, scroll, draggable chop markers
 js/ui/pads.js           16-pad grid, keyboard map, per-pad mini waveforms
-js/ui/inspector.js      Selected pad controls (reverse, pitch, volume, pan)
+js/ui/inspector.js      Selected pad controls (reverse, loop, pitch, speed, trim, fades, filter, volume, pan)
 js/ui/sounds.js         Row of the project's sounds, pick and remove (two taps)
 js/ui/timeline.js       Song view: tracks, clips, place by tap, drag to move, keyboard, playhead
 lab/                    Stage 0 platform test page (throwaway, publishable on its own)
 sounds/CREDITS.md       Licence and source of every shipped sound
 scripts/serve.mjs       Zero-dependency static server
 scripts/check.mjs       Repo checks: no emojis, allowed CDNs only, no theory words
+scripts/shot.mjs        Quick phone and desktop screenshots while building
+tests/font.js           Saves the app's font and the MP3 encoder once so tests do not need the network each time
 scripts/make-fixtures.mjs  Writes test WAV files into tests/fixtures
 tests/                  Playwright specs
-tests/unit/             Node unit tests (node --test), analysis accuracy on synthetic drum loops
+tests/unit/             Node unit tests (node --test): analysis accuracy, stretch, zip, share codes, flip plans
 docs/                   Stage results, screenshots
 ```
 
@@ -94,7 +139,7 @@ In a Claude Code cloud container the preinstalled Chromium does not match the pi
 - `main` is protected by habit: work on a branch, open a PR, Subham merges.
 - Small commits with plain imperative messages, no emojis, no attribution lines.
 - Repo: private GitHub repo `subhamdas29/sample-flipper`. Nothing is published publicly. Artifacts are published private to the owner only.
-- Stacked PRs: each stage branch is based on the previous one and its PR targets that branch, so GitHub retargets it to `main` when the earlier one merges.
+- Stage PRs all target `main`. A stage branch starts from the previous stage's branch, so its PR also shows the earlier stage's commits until that one is merged. Merge them in order.
 
 ## Artifacts (private to Subham)
 
@@ -137,3 +182,35 @@ Newest last. Add a line whenever a technical or design choice is made.
 - 2026-12-19: A first visit opens with two code-made sounds (Demo loop, Demo bass) and a 4-bar starter song that stacks them, so the timeline makes sense before anything is uploaded. Save format is v2 (sounds, song, brush; audio under `audio:<id>`); v1 saves are upgraded on load.
 - 2026-12-19: Removing a sound asks for a second tap (no confirm dialogs in artifacts) and removes its clips. The last sound cannot be removed.
 - 2026-12-19: On phones the song panel sits between the pads and the pad controls, since it is used more than the controls.
+- 2026-12-22: Time-stretch is our own WSOLA in plain JS, cached per pad, instead of Tone.js GrainPlayer. No library, the same result live and in export, and tests can measure it. Tone.js is no longer planned.
+- 2026-12-22: Pitch and speed move together like tape unless "Separately from pitch" is on. A sound set to follow the song tempo is stretched for clips only; pads keep their own speed.
+- 2026-12-22: One Mixer builds the audio graph for both live playback and offline render, so an export sounds like what was heard.
+- 2026-12-22: Whole-mix tools are "moves", placed on their own row of the song like clips and also playable by holding a button. Stutter, half time, double time and tape stop share one worklet; the filter moves use native filters. If worklets fail to load, the rest of the app still works.
+- 2026-12-22: Flip it asks Claude for strict JSON, and every field is clamped before use. Any failure (missing, refused, busy, bad JSON) gives a random flip and says so. Undo brings the old loop back.
+- 2026-12-22: Undo keeps project snapshots without audio. A run of changes to one control is one step.
+- 2026-12-22: Copy project holds settings and names, not audio. A missing sound opens as a silent stand-in and fills in when a file of the same name is added.
+- 2026-12-22: Save format stays v2; new fields are optional and checked on load.
+- 2026-12-22: `ui: {claims: "all"}` hides the viewer's own share row, so the header carries the viewer's people, comment and share elements.
+- 2026-12-22: The app has views (Sample, Drums, Effects) in a bar that stays at the top with one Play button. The song is always below the view.
+- 2026-12-22: Drums are one looping beat of 1, 2 or 4 bars under the song, switched on or off per song bar, rather than drum clips. Step loudness, roll, pitch, timing and slide are edited in "Edit steps" mode, so a plain tap always switches a step.
+- 2026-12-22: Drums, instruments and starter sounds are synthesised in code when needed. Nothing to download or license. Starter sounds save only their name and are made again on load.
+- 2026-12-22: Effects are plain data (type, on, whole-number knobs) and one `Chain` builds them for live and offline. They sit on the mix, all drums, a drum row, a track or a pad, up to 8 each.
+- 2026-12-22: A ready-made beat sets the song tempo only when the song has no clips; otherwise it says its usual tempo.
+- 2026-12-22: Sounds made in the app (a pad, a swell, the whole song) are stored as WAV bytes like uploads.
+- 2026-12-22: The font loads after the app has started, so a slow connection cannot hold the app up. Tests serve a saved copy of it.
+- 2026-12-22: Messages that arrive within 1.5 s of each other are shown together, so one no longer hides another.
+- 2026-12-22: Changes save 0.4 s after an edit, or at once when the page goes out of sight, since phones may close it then.
+- 2026-12-22: Notes are stored as steps above a home note (0 to 24), not as pitches. Changing the mood keeps each note's place among the seven that fit; moving the tune changes only the home note.
+- 2026-12-22: What musicians call chords are "Stacks" in the UI, named by number and feel ("1 Bright", "6 Sad", "7 Tense"). Every mood has exactly seven notes so the mapping between moods never loses anything.
+- 2026-12-22: Match my sample folds strong frequencies onto twelve notes and compares them with listening profiles. Tunes score above 0.8 and beats alone below 0.7, so under 0.74 it says it found nothing. 24 of 24 made-up tunes matched, half of them under drums.
+- 2026-12-22: Human feel is worked out from each note's place, not from chance, so an export matches playback.
+- 2026-12-22: Claude writes tunes as counts from the home note, so its answer always fits the mood after clamping. A failed answer gives a random tune and says so.
+- 2026-12-22: MP3 export uses lamejs 1.2.1 (LGPL-3.0, unmodified) from jsdelivr, loaded only on the first MP3 export, with an integrity hash. 192 kbps, encoded in slices so the page stays responsive. If the viewer refuses .mp3, the MP3 goes out in a zip.
+- 2026-12-22: The first visit shows three buttons that do the real thing (Pick a sound, Flip it, Add drums). They go away when all three are done or on Skip, and never return on that device.
+- 2026-12-22: App sounds are one soft tick on switches and a sweep on a flip. They stay silent while the song plays, go straight to the speakers and can be turned off in Project.
+- 2026-12-22: iPhones get `audioSession.type = 'playback'` where supported, plus one tip about silent mode.
+- 2026-12-22: Sound lab tools are pure functions from audio to audio, run in a worker. The result is an ordinary new sound (stored as WAV), so nothing downstream had to change. Chance is seeded: the same settings always give the same sound.
+- 2026-12-22: Plain names in the lab: Cloud (granular), Tiny loop (micro-sampling), Wave sweep (wavetable), Talking synth (vocoder), Take away (phase inversion), Found sound (foley).
+- 2026-12-22: Take away lines the two sounds up by itself (up to half a second apart, either polarity) and matches their level. With no second sound it removes what both ears share.
+- 2026-12-22: Scratching shows at most 2.5 s of sound under the finger, or a phone-wide swipe would be too fast to hear. Ready-made scratches cover people who cannot drag.
+- 2026-12-22: Tests that render whole songs are split into parts, since tests run side by side but one test does not.
