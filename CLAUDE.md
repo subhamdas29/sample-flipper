@@ -18,6 +18,7 @@ A music app that runs as a Claude artifact (a sandboxed web page on claude.ai), 
 3. Piano roll without theory - done: three lines of notes, moods, fitting notes only, stacks, Match my sample, tunes written by Claude or by chance.
 4. Polish - done: first-visit steps, app sounds, MP3 export, keyboard guide, silent-mode tip. Launch (sharing the link) is up to Subham.
 5. Sound lab - done: cloud, tiny loop, wave sweep, talking synth, scratch, take away, found sound. Results are kept as new sounds.
+6. One workspace - done: the song is the main surface and everything else opens under it, added sounds play in the song in full, 28 drum loops, new look.
 
 Each stage has its own branch and pull request. Real-device checks (iPhone, a second account, signed out) are still to do by hand.
 
@@ -40,6 +41,8 @@ Each stage has its own branch and pull request. Real-device checks (iPhone, a se
 - No AI-template looks: no purple gradients, glassmorphism, glows, hero sections, cards with accent bars, monospace eyebrows.
 - No music theory words in the UI (no key names, chord symbols, "BPM" as a main label, "semitone", "scale", "octave"). Use plain words: "higher/lower", "faster/slower", "steps". `npm run check` scans `index.html` and `js/ui/` for a banned list.
 - 44px minimum touch targets. Works at 360px wide and on desktop. Two exceptions: song clips are as wide as they sound (they are 45px tall, and zoom makes them wider), and rows of the melody grid are 30px tall so two full runs of notes fit on a phone. Visible focus. Respects `prefers-reduced-motion`.
+- The song is the workspace. Do not add tabs or pages: a new tool opens in the editor under the song, and finer controls go behind More.
+- Screens (`.screen`: song, waveforms, position) are dark in both themes; the body around them is flat grey. On phones the transport is fixed at the bottom.
 - Pads must feel instant: trigger on `pointerdown`, not `click`; visual feedback in the same frame.
 
 ## Structure
@@ -52,10 +55,11 @@ js/main.js              Boots the app, wires UI to the engine and state
 js/state.js             Project state: sounds (each with chops and 16 pads), song (tracks of clips), brush; change events
 js/store.js             IndexedDB auto-save, all calls guarded
 js/history.js           Undo and redo as project snapshots
+js/arrange.js           Putting sounds in the song: free track, song length, filling with a loop, the starter song
 js/flip.js              Flip it: prompt, cleaning Claude's answer, random plan, applying a plan
 js/claude.js            Guarded access to the viewer's sample and downloads capabilities
 js/drums.js             The beat: rows, steps, kits, ready-made beats, cleaning
-js/drumkit.js           55 starter hits, 5 kits, 5 beats as data
+js/drumkit.js           55 starter hits, 7 kits, 28 beats as data (also the drum loops in the library)
 js/tune.js              The melody part: moods, stacks, fitting notes, random tunes, prompt, cleaning
 js/effects.js           The 14 effects as data: knobs, presets, ready-made chains, cleaning
 js/plugin.js            Describe it: prompt, cleaning Claude's answer, word-matched fallback
@@ -102,7 +106,7 @@ js/ui/roll.js           Melody view: note grid, stacks, moods, writing
 js/ui/rack.js           Effects view: what they are on, the chain, Describe it, saved chains
 js/ui/welcome.js        First visit: Pick a sound, Flip it, Add drums
 js/ui/labbox.js         Sound lab view: tools, sliders, scratching, keeping results
-js/ui/packbox.js        Starter sounds dialog
+js/ui/packbox.js        Loops and sounds dialog (the library)
 js/ui/waveform.js       Canvas waveform: zoom, scroll, draggable chop markers
 js/ui/pads.js           16-pad grid, keyboard map, per-pad mini waveforms
 js/ui/inspector.js      Selected pad controls (reverse, loop, pitch, speed, trim, fades, filter, volume, pan)
@@ -214,3 +218,11 @@ Newest last. Add a line whenever a technical or design choice is made.
 - 2026-12-22: Take away lines the two sounds up by itself (up to half a second apart, either polarity) and matches their level. With no second sound it removes what both ears share.
 - 2026-12-22: Scratching shows at most 2.5 s of sound under the finger, or a phone-wide swipe would be too fast to hear. Ready-made scratches cover people who cannot drag.
 - 2026-12-22: Tests that render whole songs are split into parts, since tests run side by side but one test does not.
+- 2026-12-22: From Subham's feedback that the setup was complicated: the five view tabs are gone. The song is always on top, and one editor (`showView(name)`, or `none`) opens under it from the thing itself: a sound, a clip's Edit sound, the Drums and Melody rows, Effects buttons, Sound lab inside a sound.
+- 2026-12-22: Swing, moves, extra tracks and whole-mix effects are behind More; pad sliders behind their own button. Both remember how they were left.
+- 2026-12-22: An added sound goes into the song by itself, whole, on a free track. If the song is untouched (empty or still the starter song) it takes the sound's own tempo, so the recording plays unstretched. Otherwise the sound follows the song, except recordings over 30 s, which keep their own speed. Loops of up to 8 bars repeat to the end.
+- 2026-12-22: Songs go up to 96 bars, enough for 90 s at tempo 180. The length grows to fit an added sound, and never shrinks by itself except when a flip cuts a song over 16 bars back to 8.
+- 2026-12-22: A flip mutes a track that plays the sound whole instead of deleting it, so the original is one tap away. Unmuting makes the song long enough again.
+- 2026-12-22: Song tempo is stored to two decimals (shown to one), so a recording and the song can agree exactly.
+- 2026-12-22: Drum loops in the library and beats in the drum machine are the same data (`BEATS`), so every new one shows up in both.
+- 2026-12-22: Look: a flat grey faceplate with dark screens set into it, edge to edge, no cards. `.screen` only switches the colour scheme, so tokens stay in one place.
