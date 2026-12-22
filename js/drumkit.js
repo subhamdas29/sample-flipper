@@ -35,8 +35,17 @@ export const KITS = Object.freeze({
   Trap: ['kick-tight', 'snare-crisp', 'clap-big', 'hat-tick', 'open-short', 'snap-finger', 'crash-bright', 'sub-dirty'],
   'Lo-fi': ['kick-soft', 'snare-lazy', 'snap-low', 'hat-loose', 'open-dark', 'rim-wood', 'shaker-sand', 'sub-smooth'],
   House: ['kick-club', 'snare-tight', 'clap-bright', 'hat-clean', 'open-splash', 'conga-open', 'shaker-tight', 'sub-short'],
+  Live: ['kick-round', 'snare-classic', 'clap-hand', 'hat-clean', 'open-splash', 'rim-stick', 'shaker-egg', 'sub-short'],
+  Percussion: ['kick-deep', 'conga-slap', 'clap-hand', 'hat-tick', 'conga-open', 'rim-wood', 'shaker-egg', 'sub-smooth'],
   Drill: ['kick-knock', 'snare-bright', 'clap-dry', 'hat-sizzle', 'open-short', 'rim-click', 'bell-dull', 'sub-sliding'],
 });
+
+/** A beat from its rows by letter. Spaces are only for reading; a row of one bar is played twice. */
+function loop(kit, tempo, swing, parts, sub = {}, slides = []) {
+  const letters = ['k', 's', 'c', 'h', 'o', 'r', 'x', 'b'];
+  const rows = letters.map((l) => (parts[l] || '').replaceAll(' ', '')).map((r) => (r.length === 16 ? r + r : r));
+  return { kit, tempo, swing, rows, sub, slides };
+}
 
 // Rows in ROW_VOICES order, two bars of 16. X loud, x normal, o soft; 2, 3 and 4 are rolls.
 export const BEATS = Object.freeze({
@@ -53,6 +62,29 @@ export const BEATS = Object.freeze({
     rows: ['X.....x...x.....X..x......x.....', '......X.......X.......X.......X.', '', 'x..x..x.x..x..x.x..x..x.x.3.x.2.', '', '..............o...............o.', '', 'X.....x...x.....X..x......x...x.'],
     sub: { 6: 0, 10: 5, 16: -4, 19: -4, 26: 3, 30: 7 }, slides: [10, 30],
   },
+  'Slow jam': loop('Lo-fi', 68, 0.3, { k: 'X... ...x ..X. ....', s: '.... X... .... X..o', h: 'x.o. x.o. x.oo x.o.', x: '..o. ..o. ..o. ..o.', b: 'X... .... ..x. ....' }),
+  'Slow and heavy': loop('Boom bap', 74, 0.15, { k: 'X... ..x. .... .x.. X... ..x. x... ....', s: '.... .... X... .... .... .... X... ..o.', h: 'x.x. x.x. x.x. x.x.', o: '.... .... .... .... .... .... .... ..x.' }),
+  'Rainy day': loop('Lo-fi', 82, 0.55, { k: 'X..x .... ..X. .... X... ..x. ..X. ....', s: '.... x... .... x..o', h: 'x.o. x.o. x.o. x.oo', r: '.... ...o .... .... ..o. .... .... .o..' }),
+  'Head nod': loop('Boom bap', 86, 0.45, { k: 'X..x .... ..X. .... X..x ..x. ..X. ...x', s: '.... X... .... X..o', h: 'x.o. x.o. x.o. x.o.', o: '.... .... .... .... .... .... .... ..x.' }),
+  'Island bounce': loop('House', 94, 0, { k: 'X... X... X... X...', s: '...x ..x. ...x ..x.', h: 'o.o. o.o. o.o. o.o.', x: 'x.oo x.oo x.oo x.oo', b: 'X... ..x. X... ..x.' }),
+  Shuffle: loop('Live', 96, 0.66, { k: 'X... ..x. X... ...x', s: '.... X... .... X...', h: 'x.xx x.xx x.xx x.xx' }),
+  'Old school': loop('Boom bap', 98, 0.2, { k: 'X... ..x. X... .... X..x ..x. X... ..x.', s: '.... X... .... X...', c: '.... .... .... .... .... .... .... X...', h: 'x.x. x.x. x.x. x.x.' }),
+  Dancehall: loop('Percussion', 100, 0, { k: 'X..x ..X. X..x ..X.', s: '.... ..x. .... ..x. .... ..x. ...x ..xx', c: '...X .... ...X ....', h: 'x.x. x.x. x.x. x.x.', x: 'o.oo o.oo o.oo o.oo' }),
+  'Funk pocket': loop('Live', 102, 0.15, { k: 'X.x. .... ..X. .x.. X.x. ...x ..X. ....', s: '.... X..o .o.. X..o', h: 'x.x. x.x. x.x. x.x.', o: '.... .... .... .... .... .... .... ..x.' }),
+  'Afro groove': loop('Percussion', 108, 0.1, { k: 'X... ..x. ..X. ....', s: '..x. .x.. x..x ..x.', o: '.... x..x .... x.x.', r: 'x..x ..x. ..x. x...', x: 'x.ox x.ox x.ox x.ox' }),
+  'Classic break': loop('Live', 110, 0.12, { k: 'X.X. .... ..XX .... X.X. .... ..X. ....', s: '.... X..o .o.. X..o .... X..o .o.. ..X.', h: 'x.x. x.x. x.x. x.x.', o: '.... .... .... .... .... .... .... x...' }),
+  Disco: loop('Live', 116, 0, { k: 'X... X... X... X...', s: '.... X... .... X...', h: 'x.o. x.o. x.o. x.o.', o: '..x. ..x. ..x. ..x.', x: 'xoxo xoxo xoxo xoxo' }),
+  'Straight rock': loop('Live', 120, 0, { k: 'X... ..x. X... .... X... ..x. X.x. ....', s: '.... X... .... X... .... X... .... X.xX', h: 'X.x. X.x. X.x. X.x.' }),
+  'Deep house': loop('House', 121, 0.15, { k: 'X... X... X... X...', c: '.... X... .... X...', h: '.... ..x. .... ..x.', o: '..x. ..x. ..x. ..x.', r: '...x .... .x.. ..x.', x: 'oxoo oxoo oxoo oxoo' }),
+  'Beach percussion': loop('Percussion', 124, 0, { k: 'X..x X..x X..x X..x', r: 'x..x ..x. ..x. .x..', x: 'xoxo xoxo xoxo xoxo', o: '.... .... .... ..xx' }),
+  'Dark phonk': loop('Trap', 128, 0, { k: 'X..x ..x. X..x ....', s: '.... X... .... X...', c: '.... X... .... X...', h: 'x.x. x.x. x.x. x.3.', b: 'X..x ..x. X..x ....' }, { 3: 3, 6: 5, 19: 3, 22: -2 }),
+  'Techno drive': loop('House', 130, 0, { k: 'X... X... X... X...', c: '.... x... .... x...', h: 'oooo oooo oooo oooo', o: '..X. ..X. ..X. ..X.', r: '..x. .x.. ..x. .x..', b: '..x. ..x. ..x. ..x.' }),
+  'Two step': loop('House', 132, 0.35, { k: 'X... .... ..X. .... X... .... ..X. .x..', s: '.... X... .... X...', h: 'x.xo ..x. x.xo ..xx', r: '...o ..o. .o.. ...o', b: 'X... .... ..x. ....' }),
+  'Slow trap': loop('Trap', 136, 0, { k: 'X... .... ..x. .... X... ...x .... ....', c: '.... .... X... ....', h: 'x.x. x.x. x.x. 3.x. x.x. x.2. x.x. x.4.', b: 'X... .... ..x. .... X... ...x .... ....' }, { 10: 3, 16: -4, 23: -2 }),
+  'Dark drill': loop('Drill', 140, 0, { k: 'X..x .... ..x. .... X... ..x. ...x ....', s: '.... ..X. .... ..X. .... ..X. .... .X..', h: 'x..x ..x. x..x ..3.', x: '.... .... .... .... x... .... .... ....', b: 'X..x .... ..x. .... X... ..x. ...x ....' }, { 3: 0, 10: 7, 16: -5, 22: -2, 27: 3 }, [10, 27]),
+  'Rolling trap': loop('Trap', 150, 0, { k: 'X... ..x. ..x. .... X..x .... ..x. ....', c: '.... .... X... ....', h: 'x.x. 2.x. x.3. x.x. x.x. 2.x. x.4. 3.2.', o: '.... .... .... ..x. .... .... .... ....', b: 'X... ..x. ..x. .... X..x .... ..x. ....' }, { 10: 5, 16: -2, 26: 3 }),
+  'Fast break': loop('Live', 165, 0.08, { k: 'X.X. .... ..X. .... X.X. .... ..X. ....', s: '.... X..o .o.. X..o .... X..o .oX. ..X.', h: 'x.x. x.x. x.x. x.x.' }),
+  'Night runner': loop('Live', 174, 0, { k: 'X... .... ..X. .... X... .... ..X. ..x.', s: '.... X... .... X... .... X..o .... X...', h: 'x.x. x.x. x.x. x.x.', x: 'oooo oooo oooo oooo', b: 'X... .... ..x. ....' }),
 });
 
 const LEVEL = { X: 1, x: 0.8, o: 0.45 };

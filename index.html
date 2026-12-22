@@ -17,28 +17,24 @@
     <span class="mark" aria-hidden="true"></span>
     <span id="app-name">Fliplab</span>
   </div>
-  <div class="top-actions">
+  <div class="transport">
+    <button type="button" class="btn primary play" id="bar-play" aria-pressed="false" title="Play or stop the song (Space)">Play</button>
+    <output class="readout screen" id="position" aria-label="Bar and beat">1.1</output>
+    <label class="field-inline tempo-field" for="song-tempo" title="Beats per minute">Tempo
+      <input type="number" id="song-tempo" inputmode="decimal" min="60" max="180" step="any" value="92"></label>
     <div class="meter" aria-hidden="true"><span id="meter-fill"></span></div>
+  </div>
+  <div class="top-actions">
     <button class="btn icon" id="undo" type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3 3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H6"/></svg></button>
     <button class="btn icon" id="redo" type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3 3 3-3 3M13 6H6.5a3.5 3.5 0 0 0 0 7H10"/></svg></button>
-    <button class="btn" id="stop" type="button" title="Stop all (Esc)">Stop</button>
-    <button class="btn" id="project-open" type="button">Project</button>
+    <button class="btn icon" id="stop" type="button" aria-label="Stop everything" title="Stop everything (Esc)">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4z"/></svg></button>
+    <button class="btn" id="project-open" type="button" title="Save, copy or start over">Save</button>
     <claude-people></claude-people><claude-comment></claude-comment><claude-share></claude-share>
   </div>
 </header>
-
-<nav class="views" aria-label="Parts of the app">
-  <button type="button" class="btn primary" id="bar-play" aria-pressed="false" title="Play or stop the song (Space)">Play</button>
-  <div class="view-tabs" id="view-tabs">
-    <button type="button" class="view-tab" data-view="sample" aria-pressed="true">Sample</button>
-    <button type="button" class="view-tab" data-view="drums" aria-pressed="false">Drums</button>
-    <button type="button" class="view-tab" data-view="melody" aria-pressed="false">Melody</button>
-    <button type="button" class="view-tab" data-view="effects" aria-pressed="false">Effects</button>
-    <button type="button" class="view-tab" data-view="lab" aria-pressed="false">Lab</button>
-  </div>
-</nav>
 
 <section class="welcome" id="welcome" aria-label="Start here" hidden>
   <ol>
@@ -50,13 +46,56 @@
 </section>
 
 <main class="app" id="app" data-view="sample">
-  <section class="panel wave-panel" id="wave-panel" data-in="sample" aria-label="Sample">
+  <section class="panel song-panel" id="song" aria-labelledby="song-title">
     <div class="sounds">
+      <div class="sounds-add">
+        <label class="btn primary" for="file" id="file-label">Add sound</label>
+        <input id="file" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac" class="visually-hidden">
+        <button type="button" class="btn" id="pack-open">Loops and sounds</button>
+      </div>
       <div class="sounds-list" id="sounds"></div>
-      <button type="button" class="btn" id="pack-open">Starter sounds</button>
-      <label class="btn primary" for="file" id="file-label">Add sound</label>
-      <input id="file" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac" class="visually-hidden">
     </div>
+    <div class="song-scroll screen" id="song-scroll"></div>
+    <div class="strip-row">
+      <div class="strip" id="strip"></div>
+      <div class="strip-actions" id="strip-actions" hidden>
+        <button type="button" class="btn" id="song-duplicate" title="Copy the clip to right after it (Ctrl+D)" disabled>Duplicate</button>
+        <button type="button" class="btn" id="song-delete" disabled>Delete</button>
+      </div>
+    </div>
+    <div class="bar song-bar">
+      <div class="song-tools">
+        <h2 class="h visually-hidden" id="song-title">Song</h2>
+        <label class="field-inline brush-field" for="brush" title="What a tap on an empty spot adds">A tap adds
+          <select id="brush"></select></label>
+        <label class="field-inline" for="song-bars">Length
+          <select id="song-bars"></select></label>
+        <label class="field-inline swing-field" for="song-swing" title="Holds back every second step" data-more>Swing
+          <input type="range" id="song-swing" min="0" max="100" step="1" value="0"><output id="song-swing-out" for="song-swing">0%</output></label>
+        <button type="button" class="btn" id="song-add-track" data-more>Add track</button>
+        <button type="button" class="btn" id="song-fx" data-more>Effects on everything</button>
+      </div>
+      <div class="song-tools">
+        <button type="button" class="btn toggle-quiet" id="song-more" aria-expanded="false" aria-controls="song">More</button>
+        <div class="seg" role="group" aria-label="Song zoom">
+          <button type="button" class="seg-btn icon" id="song-zoom-out" aria-label="Zoom the song out">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg>
+          </button>
+          <button type="button" class="seg-btn icon" id="song-zoom-in" aria-label="Zoom the song in">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="moves" id="moves" role="group" aria-label="Moves for the whole mix" data-more></div>
+  </section>
+
+  <div class="edit-bar" id="edit-bar">
+    <h2 id="edit-title" tabindex="-1">Chop and flip</h2>
+    <button type="button" class="btn quiet" id="edit-close">Close</button>
+  </div>
+
+  <section class="panel wave-panel" id="wave-panel" data-in="sample" aria-label="Sample">
     <div class="bar">
       <div class="sample-info">
         <strong id="sample-name">Loading</strong>
@@ -64,6 +103,9 @@
         <span id="sample-tempo" class="muted"></span>
       </div>
       <div class="bar-tools">
+        <button type="button" class="btn" id="sound-hear" aria-pressed="false" title="Plays the whole sound as it was added">Hear original</button>
+        <button type="button" class="btn" id="sound-place" title="Puts the whole sound on a track of its own">Put in song</button>
+        <button type="button" class="btn" id="open-lab" title="Turn it into something else">Sound lab</button>
         <div class="seg" role="group" aria-label="Chop the sound">
           <span class="seg-label">Chop</span>
           <button type="button" class="seg-btn" data-chop="hits" title="One chop per hit">Hits</button>
@@ -83,9 +125,9 @@
         </div>
       </div>
     </div>
-    <div class="wave-wrap">
+    <div class="wave-wrap screen">
       <canvas id="wave" aria-label="Waveform. Drag the lines to move chop points, tap a chop to play it." role="img"></canvas>
-      <div class="drop" id="drop" hidden><span>Drop to load this sound</span></div>
+      <div class="drop" id="drop" hidden><span>Drop to add this sound</span></div>
     </div>
     <input type="range" id="wave-scroll" class="scroll" min="0" max="1000" value="0" aria-label="Scroll the waveform" hidden>
     <p class="note">Drag a line to move a chop point. Tap a chop to hear it. Use sounds you made or have the rights to.</p>
@@ -130,6 +172,8 @@
         <button type="button" class="btn toggle" id="insp-loop" aria-pressed="false" title="Keep going until tapped again">Loop</button>
         <button type="button" class="btn" id="insp-focus" title="Show this chop up close">Zoom in</button>
       </div>
+      <button type="button" class="btn toggle-quiet" id="insp-more" aria-expanded="false" aria-controls="insp-extra">Pitch, speed, filter and more</button>
+      <div id="insp-extra" hidden>
       <div class="fields" id="insp-fields"></div>
       <div class="layers">
         <label class="field-inline" for="layer-add">Play with it <select id="layer-add"></select></label>
@@ -141,13 +185,14 @@
         <button type="button" class="btn" id="insp-swell" title="A new sound that swells up into this one">Swell into it</button>
       </div>
       <button type="button" class="btn quiet" id="insp-reset">Reset pad</button>
+      </div>
     </div>
   </aside>
 
   <section class="panel drums-panel" id="drums" data-in="drums" aria-labelledby="drums-title" hidden>
     <div class="bar">
       <div class="song-tools">
-        <h2 class="h" id="drums-title">Drums</h2>
+        <h2 class="h visually-hidden" id="drums-title">Drums</h2>
         <button type="button" class="btn primary" id="drum-play" aria-pressed="false">Play drums</button>
         <label class="field-inline" for="beat-pick">Start from <select id="beat-pick"><option value="">A beat</option></select></label>
         <label class="field-inline" for="kit-pick">Kit <select id="kit-pick"><option value="">Choose</option></select></label>
@@ -186,7 +231,7 @@
   <section class="panel tune-panel" id="tune" data-in="melody" aria-labelledby="tune-heading" hidden>
     <div class="bar">
       <div class="song-tools">
-        <h2 class="h" id="tune-heading">Melody</h2>
+        <h2 class="h visually-hidden" id="tune-heading">Melody</h2>
         <button type="button" class="btn primary" id="tune-play" aria-pressed="false">Play melody</button>
         <label class="field-inline" for="tune-mood">Mood <select id="tune-mood"></select></label>
         <button type="button" class="btn" id="tune-match" title="Listens to the sound you are chopping and picks notes that fit it">Match my sample</button>
@@ -254,7 +299,7 @@
   <section class="panel lab-panel" id="lab" data-in="lab" aria-labelledby="lab-title" hidden>
     <div class="bar">
       <div class="song-tools">
-        <h2 class="h" id="lab-title">Sound lab</h2>
+        <h2 class="h visually-hidden" id="lab-title">Sound lab</h2>
         <label class="field-inline" for="lab-source">Use <select id="lab-source"></select></label>
       </div>
       <div class="song-tools">
@@ -265,20 +310,20 @@
     <div class="lab-body">
       <div class="chips" id="lab-tools" role="group" aria-label="Lab tools"></div>
       <p class="muted lab-status" id="lab-status" role="status"></p>
-      <canvas class="lab-wave" id="lab-in" aria-hidden="true"></canvas>
+      <canvas class="lab-wave screen" id="lab-in" aria-hidden="true"></canvas>
       <div class="chips" id="lab-presets" role="group" aria-label="Ready-made scratches" hidden></div>
       <div class="row">
         <label class="field-inline" id="lab-pick-field" for="lab-pick" hidden><span id="lab-pick-label"></span> <select id="lab-pick"></select></label>
         <label class="field-inline" id="lab-second-field" for="lab-second" hidden><span id="lab-second-label"></span> <select id="lab-second"></select></label>
       </div>
       <div class="fields" id="lab-fields"></div>
-      <canvas class="lab-wave" id="lab-out" aria-hidden="true" hidden></canvas>
+      <canvas class="lab-wave screen" id="lab-out" aria-hidden="true" hidden></canvas>
     </div>
   </section>
   <section class="panel rack-panel" id="rack" data-in="effects" aria-labelledby="rack-title" hidden>
     <div class="bar">
       <div class="song-tools">
-        <h2 class="h" id="rack-title">Effects</h2>
+        <h2 class="h visually-hidden" id="rack-title">Effects</h2>
         <label class="field-inline" for="rack-target">On <select id="rack-target"></select></label>
         <button type="button" class="btn" id="rack-hear">Hear it</button>
       </div>
@@ -300,38 +345,6 @@
     </div>
   </section>
 
-  <section class="panel song-panel" id="song" aria-labelledby="song-title">
-    <div class="bar">
-      <div class="song-tools">
-        <h2 class="h" id="song-title">Song</h2>
-        <button type="button" class="btn primary" id="song-play" aria-pressed="false" title="Play or stop the song (Space)">Play song</button>
-        <label class="field-inline" for="song-tempo" title="Beats per minute">Tempo
-          <input type="number" id="song-tempo" inputmode="numeric" min="60" max="180" step="1" value="92"></label>
-        <label class="field-inline" for="song-bars">Length
-          <select id="song-bars"></select></label>
-        <label class="field-inline swing-field" for="song-swing" title="Holds back every second step">Swing
-          <input type="range" id="song-swing" min="0" max="100" step="1" value="0"><output id="song-swing-out" for="song-swing">0%</output></label>
-      </div>
-      <div class="song-tools">
-        <label class="field-inline brush-field" for="brush">Place
-          <select id="brush"></select></label>
-        <button type="button" class="btn" id="song-duplicate" title="Copy the clip to right after it (Ctrl+D)" disabled>Duplicate</button>
-        <button type="button" class="btn" id="song-delete" disabled>Delete</button>
-        <button type="button" class="btn" id="song-add-track">Add track</button>
-        <div class="seg" role="group" aria-label="Song zoom">
-          <button type="button" class="seg-btn icon" id="song-zoom-out" aria-label="Zoom the song out">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10"/></svg>
-          </button>
-          <button type="button" class="seg-btn icon" id="song-zoom-in" aria-label="Zoom the song in">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg>
-          </button>
-        </div>
-      </div>
-    </div>
-    <div class="moves" id="moves" role="group" aria-label="Moves for the whole mix"></div>
-    <div class="song-scroll" id="song-scroll"></div>
-    <div class="strip" id="strip"></div>
-  </section>
 </main>
 
 <dialog class="dialog" id="project-dialog" aria-labelledby="project-title">
@@ -385,11 +398,11 @@
 </dialog>
 
 <dialog class="dialog pack" id="pack-dialog" aria-labelledby="pack-title">
-  <div class="bar"><h2 class="h" id="pack-title">Starter sounds</h2>
+  <div class="bar"><h2 class="h" id="pack-title">Loops and sounds</h2>
     <button type="button" class="btn quiet" id="pack-close">Close</button></div>
   <div class="dialog-body" id="pack-list"></div>
   <div class="bar pack-foot"><span id="pack-status" role="status"></span>
-    <button type="button" class="btn primary" id="pack-add" disabled>Add to project</button></div>
+    <button type="button" class="btn primary" id="pack-add" disabled>Add to song</button></div>
 </dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

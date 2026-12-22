@@ -465,7 +465,7 @@ export class Project extends EventTarget {
   }
 
   setTempo(tempo) {
-    const t = Math.round(num(tempo, TEMPO_RANGE, this.song.tempo));
+    const t = Math.round(num(tempo, TEMPO_RANGE, this.song.tempo) * 100) / 100;
     if (t === this.song.tempo) return;
     this.song.tempo = t;
     this.emit('song');
@@ -605,7 +605,7 @@ export class Project extends EventTarget {
 export function sanitizeSong(raw, soundIds) {
   const song = freshSong();
   if (!raw || typeof raw !== 'object') return song;
-  song.tempo = Math.round(num(raw.tempo, TEMPO_RANGE, song.tempo));
+  song.tempo = Math.round(num(raw.tempo, TEMPO_RANGE, song.tempo) * 100) / 100;
   if (BAR_CHOICES.includes(raw.bars)) song.bars = raw.bars;
   song.swing = num(raw.swing, [0, 1], 0);
   song.fx = cleanChain(raw.fx);

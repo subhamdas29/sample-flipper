@@ -3,13 +3,13 @@ import { PACK } from '../audio/pack.js';
 import { $, esc } from './dom.js';
 
 export class PackBox {
-  /** @param {{onHear:(key:string)=>void, onStop:()=>void, onAdd:(item:object)=>Promise<string|null>}} handlers onAdd resolves a problem to show, or null */
+  /** @param {{onHear:(key:string)=>void, onStop:()=>void, onAdd:(item:object)=>Promise<string>}} handlers onAdd resolves what to say about it */
   constructor(handlers) {
     this.el = $('pack-dialog');
     this.chosen = null;
     const groups = [...new Set(PACK.map((p) => p.group))];
     $('pack-list').innerHTML = groups.map((g) => `<section class="dialog-part"><h3 class="h">${esc(g)}</h3><div class="chips">${
-      PACK.filter((p) => p.group === g).map((p) => `<button type="button" class="chip" data-pack="${p.key}" aria-pressed="false">${esc(p.name)}</button>`).join('')}</div></section>`).join('');
+      PACK.filter((p) => p.group === g).map((p) => `<button type="button" class="chip" data-pack="${p.key}" aria-pressed="false">${esc(p.name)}${p.tempo ? ` <span class="chip-side" title="Tempo">${p.tempo}</span>` : ''}</button>`).join('')}</div></section>`).join('');
     const add = $('pack-add');
     const say = (t) => ($('pack-status').textContent = t);
     this.open = () => {
@@ -33,9 +33,9 @@ export class PackBox {
     });
     add.addEventListener('click', async () => {
       add.disabled = true;
-      const problem = await handlers.onAdd(this.chosen);
+      const said = await handlers.onAdd(this.chosen);
       add.disabled = false;
-      say(problem || `Added ${this.chosen.name}.`);
+      say(said);
     });
   }
 }

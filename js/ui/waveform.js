@@ -365,8 +365,9 @@ export class Waveform {
 
 /** Draw a tiny static waveform of one chop into a pad's canvas. */
 export function drawMini(canvas, buffer, chop, color, reverse) {
-  const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth;
+  // Phones refuse very wide canvases, so a long clip is drawn coarser.
+  const dpr = Math.min(window.devicePixelRatio || 1, 8000 / Math.max(1, w));
   const h = canvas.clientHeight;
   if (!w || !h) return;
   canvas.width = Math.round(w * dpr);

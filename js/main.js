@@ -28,6 +28,7 @@ import { Moves } from './ui/moves.js';
 import { FlipBox } from './ui/flipbox.js';
 import { ProjectDialog } from './ui/project.js';
 import { Welcome } from './ui/welcome.js';
+import { STARTER, placeSound, fitSong, fillWith, isLoop, songTempo } from './arrange.js';
 import { BeatBox } from './ui/beatbox.js';
 import { Rack } from './ui/rack.js';
 import { Roll } from './ui/roll.js';
@@ -151,25 +152,47 @@ const inspector = new Inspector({
 });
 
 // ---------- Views ----------
-// The song stays on screen; the part above it changes.
-function showView(name) {
+// The song is the workspace. What is being edited opens under it, one thing at a time.
+const TITLES = { sample: 'Chop and flip', drums: 'Drums', melody: 'Melody', effects: 'Effects', lab: 'Sound lab' };
+function showView(name, go = false) {
+  $('edit-bar').hidden = name === 'none';
+  $('edit-title').textContent = TITLES[name] || '';
   $('app').dataset.view = name;
   for (const el of document.querySelectorAll('[data-in]')) el.hidden = el.dataset.in !== name;
-  for (const b of $('view-tabs').children) b.setAttribute('aria-pressed', String(b.dataset.view === name));
   render('drums');
   render('tune');
   render('fx');
   if (name === 'lab') labBox.update();
   else labBox.hush();
+  soundList.mark(name === 'sample');
+  timeline.mark({ drums: 'drums', melody: 'tune' }[name]);
+  if (!go) return;
+  $('edit-bar').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  $('edit-title').focus({ preventScroll: true });
 }
-$('view-tabs').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-view]');
-  if (b) showView(b.dataset.view);
+$('edit-close').addEventListener('click', () => {
+  showView('none');
+  window.scrollTo({ top: 0 });
 });
+$('open-lab').addEventListener('click', () => showView('lab', true));
+$('song-fx').addEventListener('click', () => openEffects('mix'));
+
+/** Show or hide the finer controls of the song and the pads. */
+function showMore(which, on) {
+  if (which === 'song') $('song').toggleAttribute('data-expanded', on);
+  else $('insp-extra').hidden = !on;
+  $(`${which}-more`).setAttribute('aria-expanded', String(on));
+}
+for (const which of ['song', 'insp']) {
+  $(`${which}-more`).addEventListener('click', () => {
+    const on = $(`${which}-more`).getAttribute('aria-expanded') !== 'true';
+    showMore(which, on);
+    keepSettings({ [`${which}More`]: on });
+  });
+}
 function openEffects(target) {
   rack.show(target);
-  showView('effects');
-  window.scrollTo({ top: 0 });
+  showView('effects', true);
   $('rack-target').focus({ preventScroll: true });
 }
 
@@ -185,7 +208,7 @@ const beatbox = new BeatBox(project, {
       // An empty song takes the beat's own speed; otherwise the song keeps its own.
       if (!project.song.tracks.some((t) => t.clips.length)) project.setTempo(beat.tempo);
     });
-    if (Math.abs(beat.tempo - project.song.tempo) > 8) toast(`${name} is usually played at tempo ${beat.tempo}. The song is at ${project.song.tempo}.`);
+    if (Math.abs(beat.tempo - project.song.tempo) > 8) toast(`${name} is usually played at tempo ${beat.tempo}. The song is at ${Math.round(project.song.tempo)}.`);
     if (!player.playing) toggleSong('drums');
   },
   onKit: (name) => project.editDrums((d) => useKit(d, name)),
@@ -276,16 +299,38 @@ const hushPack = () => {
     // Already over.
   }
   packVoice = null;
+  $('sound-hear').setAttribute('aria-pressed', 'false');
 };
+/** Play audio as it is: no pads, no tempo, no effects. */
+function hearRaw(buf) {
+  const ctx = engine.unlock();
+  hushPack();
+  hush();
+  player.stop();
+  const voice = ctx.createBufferSource();
+  voice.buffer = buf;
+  voice.connect(engine.master);
+  voice.addEventListener('ended', () => voice === packVoice && hushPack());
+  voice.start();
+  packVoice = voice;
+}
+$('sound-hear').addEventListener('click', () => {
+  const on = $('sound-hear').getAttribute('aria-pressed') === 'true';
+  hushPack();
+  if (on || !buffer) return;
+  hearRaw(buffer);
+  $('sound-hear').setAttribute('aria-pressed', 'true');
+});
+$('sound-place').addEventListener('click', () => {
+  history.commit();
+  const placed = placeSound(project, project.activeId, { keep: true });
+  history.commit();
+  toast(placed ? `${project.active.name} is on track ${placed.track + 1}, from the start.` : 'Every track is in use. Remove one to make room.');
+});
 const packBox = new PackBox({
   onHear(key) {
     const ctx = engine.unlock();
-    hushPack();
-    player.stop();
-    packVoice = ctx.createBufferSource();
-    packVoice.buffer = packBuffer(key);
-    packVoice.connect(engine.master);
-    packVoice.start();
+    hearRaw(packBuffer(key));
   },
   onStop: hushPack,
   async onAdd(item) {
@@ -295,9 +340,18 @@ const packBox = new PackBox({
     history.commit();
     const single = item.key.startsWith('hit-');
     welcome.did('sound');
-    addMade({ name: item.name, source: 'demo', demo: item.key, tempo: item.tempo, match: !!item.tempo }, buf, single);
+    const { id } = addMade({ name: item.name, source: 'demo', demo: item.key, tempo: item.tempo, match: !!item.tempo }, buf, single);
+    if (single) {
+      history.commit();
+      return `Added ${item.name}. Tap an empty spot in the song to place it.`;
+    }
+    const placed = placeSound(project, id);
+    if (placed) {
+      if (placed.fresh) project.setTempo(item.tempo);
+      fillWith(project, placed.clip.id);
+    }
     history.commit();
-    return null;
+    return placed ? `Added ${item.name} on track ${placed.track + 1}.` : `Added ${item.name}. Every track is in use, so remove one to place it.`;
   },
 });
 
@@ -348,7 +402,9 @@ function noRoom(seconds) {
 function addMade(meta, buf, single) {
   const id = newId('s');
   keepAudio(id, buf);
-  return project.addSound({ ...meta, id }, buf.duration, single ? [0, buf.duration] : equalSlices(buf.duration, 16), single ? 'hits' : 16);
+  const s = project.addSound({ ...meta, id }, buf.duration, single ? [0, buf.duration] : equalSlices(buf.duration, 16), single ? 'hits' : 16);
+  project.setBrush(id, -1);
+  return s;
 }
 
 /** Add a rendered mix as a new sound and store it like an upload. */
@@ -373,7 +429,11 @@ async function bouncePad(change, word) {
 
 // ---------- Sounds and song ----------
 const soundList = new SoundList($('sounds'), {
-  onPick: (id) => project.setActive(id),
+  onPick(id) {
+    project.setActive(id);
+    project.setBrush(id, -1);
+    showView('sample', true);
+  },
   onRemove(id) {
     const name = project.sound(id)?.name || 'Sound';
     const clips = project.removeSound(id);
@@ -394,12 +454,18 @@ const timeline = new Timeline($('song-scroll'), {
   onPress(id) {
     project.selectClip(id);
     const found = project.findClip(id);
-    if (found) audition(found.clip);
+    if (!found) return;
+    // The editor follows the clip when it is already open on sounds.
+    if ($('app').dataset.view === 'sample') showClip(found.clip);
+    audition(found.clip);
   },
   onMove: (id, track, step) => project.moveClip(id, track, step),
   onLength: (id, len) => project.setClip(id, { len }),
   onRemove: (id) => project.removeClip(id),
-  onMute: (track, mute) => project.setTrack(track, { mute }),
+  onMute(track, mute) {
+    project.setTrack(track, { mute });
+    if (!mute) fitSong(project); // an original brought back may be longer than the flip
+  },
   onTrack: (track) => project.selectTrack(project.song.tracks[track].id),
   onBar: (bar) => project.toggleLoopBar(bar),
   onPlaceMove: (step) => project.addMove(moves.chosen, step),
@@ -411,14 +477,28 @@ const timeline = new Timeline($('song-scroll'), {
   onMuteLoop: (key, mute) => editLoop(key, (d) => (d.mute = mute)),
   onLoopBar: (key, bar) => editLoop(key, (d) => (d.skip = d.skip.includes(bar) ? d.skip.filter((b) => b !== bar) : [...d.skip, bar])),
   onOpenLoop(key) {
-    showView(key === 'tune' ? 'melody' : 'drums');
-    window.scrollTo({ top: 0 });
+    showView(key === 'tune' ? 'melody' : 'drums', true);
   },
 });
 
 const editLoop = (key, fn) => (key === 'tune' ? project.editTune(fn) : project.editDrums(fn));
 
-const strip = new Strip($('strip'), project, { onEffects: openEffects });
+const strip = new Strip($('strip'), project, {
+  onEffects: openEffects,
+  onEdit(id) {
+    showClip(project.findClip(id).clip);
+    showView('sample', true);
+  },
+  onFill(id) {
+    if (!fillWith(project, id)) toast('It already reaches the end of the song.');
+  },
+});
+
+/** Bring the sound and pad behind a clip into the editor. */
+function showClip(clip) {
+  project.setActive(clip.sound);
+  if (clip.pad >= 0 && project.chop(clip.pad)) project.select(clip.pad);
+}
 
 const moves = new Moves($('moves'), {
   onHold(type) {
@@ -458,20 +538,17 @@ function brushOptions() {
 let brushKey = '';
 function renderSongBar() {
   const song = project.song;
-  const playBtn = $('song-play');
-  const songOn = player.playing && !player.only;
-  playBtn.textContent = songOn ? 'Stop song' : 'Play song';
-  playBtn.setAttribute('aria-pressed', String(songOn));
   $('bar-play').textContent = player.playing ? 'Stop' : 'Play';
   $('bar-play').setAttribute('aria-pressed', String(player.playing));
   const tempo = $('song-tempo');
-  if (document.activeElement !== tempo) tempo.value = String(song.tempo);
+  if (document.activeElement !== tempo) tempo.value = String(Math.round(song.tempo * 10) / 10);
   $('song-bars').value = String(song.bars);
   $('song-add-track').disabled = song.tracks.length >= MAX_TRACKS;
   $('song-swing').value = String(Math.round(song.swing * 100));
   $('song-swing-out').textContent = `${Math.round(song.swing * 100)}%`;
   $('song-delete').disabled = !project.selectedClip && !project.selectedMove;
   $('song-duplicate').disabled = !project.selectedClip && !project.selectedMove;
+  $('strip-actions').hidden = !project.selectedClip && !project.selectedMove;
   strip.update();
   $('song-zoom-in').disabled = !timeline.canZoomIn;
   $('song-zoom-out').disabled = !timeline.canZoomOut;
@@ -489,14 +566,13 @@ $('brush').addEventListener('change', (e) => {
   const [sound, pad] = e.target.value.split('|');
   project.setBrush(sound, Number(pad));
 });
-$('song-play').addEventListener('click', () => toggleSong());
 $('bar-play').addEventListener('click', () => {
   if (player.playing) player.stop();
   else toggleSong();
 });
 $('song-tempo').addEventListener('change', (e) => {
   project.setTempo(e.target.value);
-  e.target.value = String(project.song.tempo);
+  e.target.value = String(Math.round(project.song.tempo * 10) / 10);
 });
 $('song-bars').innerHTML = BAR_CHOICES.map((b) => `<option value="${b}">${b} ${b === 1 ? 'bar' : 'bars'}</option>`).join('');
 $('song-bars').addEventListener('change', (e) => project.setBars(Number(e.target.value)));
@@ -608,6 +684,8 @@ $('stop').addEventListener('click', () => engine.stopAll());
 $('stop').addEventListener('click', () => {
   player.stop();
   labBox.hush();
+  hushPack();
+  hush();
 });
 
 const chopMode = (b) => (/^\d+$/.test(b.dataset.chop) ? Number(b.dataset.chop) : b.dataset.chop);
@@ -676,6 +754,8 @@ window.addEventListener('keydown', (e) => {
     engine.stopAll();
     player.stop();
     labBox.hush();
+    hushPack();
+    hush();
     return;
   }
   const onControl = t instanceof HTMLElement && t.closest('button, select, input, label, a');
@@ -711,6 +791,8 @@ function frame() {
     wave.setPlayheads(engine.playheads());
     const at = player.position();
     timeline.setPlayhead(player.only ? null : at);
+    const beat = at === null ? '1.1' : `${Math.floor(at / 16) + 1}.${Math.floor((at % 16) / 4) + 1}`;
+    if ($('position').textContent !== beat) $('position').textContent = beat;
     const { drums, tune } = project;
     roll.setNow(at === null || $('tune').hidden || player.only === 'drums' || (!player.only && tune.skip.includes(Math.floor(at / 16)))
       ? null : at % (tune.bars * 16));
@@ -789,8 +871,11 @@ async function loadFile(file) {
       welcome.did('sound');
       // Chopping and measuring belong to adding the sound: one step to undo.
       history.hold();
+      const placed = placeSound(project, id);
+      project.setBrush(id, -1);
+      if (!placed) toast('Every track is in use, so this sound is not in the song yet.');
       // A fresh sound is chopped by its hits, which is what most people want first.
-      Promise.allSettled([chop('hits'), measureTempo(id)]).then(() => history.release());
+      Promise.allSettled([chop('hits'), measureTempo(id, placed)]).then(() => history.release());
     }
     if (trimmed) {
       toast(`That sound is ${Math.round(originalSeconds)} seconds long. The first ${Math.round(buf.duration)} seconds are loaded.`);
@@ -804,12 +889,27 @@ async function loadFile(file) {
 }
 
 /** Note a sound's own tempo, and let whole-sound clips follow the song when it is clear. */
-async function measureTempo(id) {
+/** Work out a new sound's own tempo, and fit its clip and the song to it. */
+async function measureTempo(id, placed = null) {
   const result = await analyses.get(id);
   const s = project.sound(id);
-  if (!s || !result?.tempo || result.confidence < 0.2 || s.duration < 1.5) return;
-  project.setSound(id, { tempo: loopTempo(result.tempo, s.duration), match: true });
+  if (!s) return;
+  const known = result?.tempo && result.confidence >= 0.2 && s.duration >= 1.5;
+  const found = placed && project.findClip(placed.clip.id);
+  project.batch(() => {
+    if (known) {
+      const tempo = songTempo(loopTempo(result.tempo, s.duration));
+      // The first sound sets the speed of the song, so it plays exactly as it was recorded.
+      // Later ones follow the song, except long recordings, which keep their own speed.
+      project.setSound(id, { tempo, match: !!placed?.fresh || s.duration <= LONG_SECONDS });
+      if (placed?.fresh && found) project.setTempo(tempo);
+    }
+    if (!found) return;
+    fitSong(project, placed.fresh ? 4 : project.song.bars);
+    if (known && isLoop(project, found.clip)) fillWith(project, found.clip.id);
+  });
 }
+const LONG_SECONDS = 30;
 
 $('file').addEventListener('change', (e) => {
   loadFile(e.target.files[0]);
@@ -860,6 +960,8 @@ function useFlip(plan, sound) {
   if (settings.ticks) sweep(engine.unlock());
   player.play();
   welcome.did('flip');
+  const kept = project.song.tracks.findIndex((t) => t.mute && t.clips.length && t.clips.every((c) => c.sound === sound && c.pad === -1));
+  if (kept >= 0) toast(`The original is still on track ${kept + 1}, muted. Tap Mute there to hear it.`);
 }
 
 function flipByChance(facts = flipFacts()) {
@@ -952,7 +1054,7 @@ new ProjectDialog({
 });
 
 // ---------- Small comforts ----------
-let settings = { ticks: true, welcomed: false, silentTip: false };
+let settings = { ticks: true, welcomed: false, silentTip: false, songMore: false, inspMore: false };
 function keepSettings(patch) {
   settings = { ...settings, ...patch };
   store.set('settings', settings);
@@ -960,14 +1062,14 @@ function keepSettings(patch) {
 $('app-sounds').addEventListener('change', (e) => keepSettings({ ticks: e.target.checked }));
 const canTick = () => settings.ticks && engine.running && !player.playing;
 document.addEventListener('click', (e) => {
-  if (canTick() && e.target.closest?.('.view-tab, .toggle, .seg-btn, .mute, [data-chop]')) tick(engine.ctx);
+  if (canTick() && e.target.closest?.('[data-open], .toggle, .seg-btn, .mute, [data-chop]')) tick(engine.ctx);
 });
 
 const welcome = new Welcome({
   onStep(name) {
     if (name === 'sound') packBox.open();
     else if (name === 'flip') {
-      showView('sample');
+      showView('sample', true);
       if (!$('flip-mood').value) $('flip-mood').value = 'dreamy late night';
       flipBox.flip();
     } else {
@@ -1052,15 +1154,10 @@ async function startFresh() {
   const [loop, bass] = await Promise.all([DEMO_SOUNDS.loop.render(), DEMO_SOUNDS.bass.render()]);
   useSound({ id: DEMO_SOUNDS.bass.id, name: DEMO_SOUNDS.bass.name, source: 'demo', demo: 'bass', tempo: DEMO_BASS.tempo, match: true, slices: 8 }, bass);
   useSound({ id: DEMO_SOUNDS.loop.id, name: DEMO_SOUNDS.loop.name, source: 'demo', demo: 'loop', tempo: DEMO.tempo, match: true, slices: 16 }, loop);
-  const L = DEMO_SOUNDS.loop.id;
-  const B = DEMO_SOUNDS.bass.id;
   // Loop all four bars, bass in on bar 3, and a stutter of chop 3 to lead back to the top.
-  project.addClip(0, 0, L, -1);
-  project.addClip(0, 32, L, -1);
-  project.addClip(1, 32, B, -1);
-  for (const step of [56, 58, 60, 61, 62, 63]) project.addClip(2, step, L, 2);
+  for (const [track, step, sound, pad] of STARTER) project.addClip(track, step, sound, pad);
   project.selectClip(null);
-  project.setBrush(L, 0);
+  project.setBrush(DEMO_SOUNDS.loop.id, -1);
 }
 
 /** The typeface comes last, so a slow connection never holds the app up. */
@@ -1077,6 +1174,8 @@ async function boot() {
   const kept = await store.get('settings');
   for (const k of Object.keys(settings)) if (typeof kept?.[k] === 'boolean') settings[k] = kept[k];
   $('app-sounds').checked = settings.ticks;
+  showMore('song', settings.songMore);
+  showMore('insp', settings.inspMore);
   const saved = await upgrade(await store.get('project'));
   let restored = false;
   if (saved?.v === 2 && Array.isArray(saved.sounds)) restored = await openProject(saved);
@@ -1102,7 +1201,7 @@ const ready = boot().catch((err) => {
 
 // Handle for tests and debugging in the console.
 window.__app = {
-  engine, project, player, wave, timeline, beatbox, roll, rack, packBox, labBox, showView, saved: store.flushAll, ready, chop, analysisRanIn, history, flipBox,
+  engine, project, player, wave, timeline, beatbox, roll, rack, packBox, labBox, showView, showMore, saved: store.flushAll, ready, chop, analysisRanIn, history, flipBox,
   get buffer() { return buffer; },
   get analysis() { return analyses.get(project.activeId); },
   renderSong: (o) => renderSong(project, engine.sounds, o),

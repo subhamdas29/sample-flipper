@@ -151,7 +151,15 @@ export function applyPlan(project, plan) {
     project.setSwing(plan.swing);
     const { song } = project;
     if (song.bars < 2) project.setBars(2);
-    for (const t of song.tracks) t.clips = t.clips.filter((c) => c.sound !== sound.id);
+    // A track that plays this sound whole is the original: it is muted, not lost.
+    const original = (t) => t.clips.length > 0 && t.clips.every((c) => c.sound === sound.id && c.pad === -1);
+    const room = MAX_TRACKS - song.tracks.length + song.tracks.filter((t) => t.clips.every((c) => c.sound === sound.id) && !original(t)).length;
+    for (const t of song.tracks) {
+      if (room > 0 && original(t)) t.mute = true;
+      else t.clips = t.clips.filter((c) => c.sound !== sound.id);
+    }
+    // A flip is a loop of two bars, so a song as long as a whole track is cut back.
+    if (song.bars > 16) project.setBars(8);
     song.moves = [];
 
     const lanes = [];

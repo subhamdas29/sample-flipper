@@ -59,7 +59,8 @@ export const MAX_TOTAL_SECONDS = 300;
 export const STEPS_PER_BAR = 16;
 export const MAX_TRACKS = 8;
 export const DEFAULT_TRACKS = 4;
-export const BAR_CHOICES = [1, 2, 4, 8, 16];
+// Steps of four bars, so a long recording is not followed by much silence.
+export const BAR_CHOICES = [1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 72, 80, 96];
 export const SONG_DEFAULTS = Object.freeze({ tempo: 92, bars: 4 });
 export const TEMPO_RANGE = [60, 180];
 export const MAX_CLIPS_PER_TRACK = 512;

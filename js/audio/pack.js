@@ -17,7 +17,8 @@ const TUNES = {
 };
 
 export const PACK = Object.freeze([
-  ...Object.keys(BEATS).map((name) => ({ key: `beat-${slug(name)}`, name: `${name} beat`, group: 'Beats', tempo: BEATS[name].tempo })),
+  ...Object.keys(BEATS).map((name) => ({ key: `beat-${slug(name)}`, name: `${name} beat`, group: 'Drum loops', tempo: BEATS[name].tempo }))
+    .sort((a, b) => a.tempo - b.tempo),
   ...Object.keys(TUNES).map((name) => ({ key: `tune-${slug(name)}`, name, group: 'Melodies and basslines', tempo: TUNES[name].tempo })),
   ...HITS.map((h) => ({ key: `hit-${h.id}`, name: `${h.name} ${VOICE_WORD(h.voice)}`, group: 'Single hits', tempo: 0 })),
 ]);

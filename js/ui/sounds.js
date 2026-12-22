@@ -38,6 +38,11 @@ export class SoundList {
     if (redraw && this.last) this.update(this.last);
   }
 
+  /** Show whether the picked sound is the one open in the editor. */
+  mark(open) {
+    this.root.toggleAttribute('data-editing', open);
+  }
+
   /** @param {import('../state.js').Project} project */
   update(project) {
     this.last = project;

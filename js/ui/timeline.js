@@ -11,7 +11,7 @@ import { hasDrums } from '../drums.js';
 import { TOP, hasNotes } from '../tune.js';
 
 const DRAG_START_PX = 6;
-const ZOOMS = [10, 14, 18, 24, 32, 44, 60];
+const ZOOMS = [2, 4, 6, 10, 14, 18, 24, 32, 44, 60];
 
 /** One bar of the beat as small marks, a line per drum. */
 function drumMarks(drums, bar) {
@@ -42,6 +42,7 @@ export class Timeline {
   constructor(scroller, handlers) {
     this.scroller = scroller;
     this.h = handlers;
+    this.fitW = 0; // step width that fills the window exactly, until someone zooms
     this.zoomIndex = -1; // -1 until the first render picks a zoom that fits the screen
     this.drag = null;
     this.focusId = null;
@@ -64,12 +65,15 @@ export class Timeline {
       this.focusId = clip ? clip.dataset.id : null;
     });
 
-    this.ro = new ResizeObserver(() => this.last && this.request(this.last));
+    this.ro = new ResizeObserver(() => {
+      if (this.fitW) this.zoomIndex = -1;
+      if (this.last) this.request(this.last);
+    });
     this.ro.observe(scroller);
   }
 
   get stepW() {
-    return ZOOMS[Math.max(0, this.zoomIndex)];
+    return this.fitW || ZOOMS[Math.max(0, this.zoomIndex)];
   }
 
   get canZoomIn() {
@@ -86,6 +90,7 @@ export class Timeline {
     // Keep the left edge of the view on the same step.
     const step = this.scroller.scrollLeft / this.stepW;
     this.zoomIndex = next;
+    this.fitW = 0;
     this.render(this.last);
     this.scroller.scrollLeft = step * this.stepW;
     this.h.onZoom?.();
@@ -102,8 +107,11 @@ export class Timeline {
     let i = 0;
     for (let z = 0; z < ZOOMS.length; z++) if (ZOOMS[z] * steps <= room) i = z;
     const touch = window.matchMedia('(pointer: coarse)').matches;
-    const floor = ZOOMS.indexOf(touch ? 18 : 10);
+    // A long song starts zoomed out, so its shape can be seen.
+    const long = steps > 16 * STEPS_PER_BAR;
+    const floor = ZOOMS.indexOf(long ? (touch ? 4 : 2) : (touch ? 18 : 10));
     this.zoomIndex = Math.max(i, floor);
+    this.fitW = i >= floor ? Math.floor((room / steps) * 100) / 100 : 0;
   }
 
   /** Coalesce redraws to one per frame (sliders fire many changes). */
@@ -125,12 +133,15 @@ export class Timeline {
     this.last = state;
     const { project, buffers, color } = state;
     const steps = project.totalSteps;
+    if (this.steps && this.steps !== steps) this.zoomIndex = -1; // another length, another fit
+    this.steps = steps;
     if (this.zoomIndex < 0) {
       // Rows must exist to measure the header column.
       this.rows.innerHTML = '<div class="track"><div class="track-head"></div></div>';
       this.fitZoom(steps);
     }
     const w = this.stepW;
+    this.grid.toggleAttribute('data-far', w < 10);
     this.grid.style.setProperty('--step-w', `${w}px`);
     this.grid.style.setProperty('--steps', String(steps));
     this.grid.style.setProperty('--bar-w', `${w * STEPS_PER_BAR}px`);
@@ -148,16 +159,16 @@ export class Timeline {
       ${project.selectedMove === m.id ? 'data-selected aria-pressed="true"' : 'aria-pressed="false"'} ${m.step >= steps ? 'hidden' : ''}
       style="left:${m.step * w}px;width:${m.len * w}px" aria-label="${esc(MOVES[m.type].name)}, ${where(m.step)}">
       <span class="clip-label">${esc(MOVES[m.type].name)}</span><span class="clip-end"></span></button>`).join('');
-    const moveRow = `<div class="track move-row"><div class="track-head">Moves</div>
+    const moveRow = `<div class="track move-row" ${project.song.moves.length ? 'data-used' : ''}><div class="track-head">Moves</div>
       <div class="lane" data-lane="moves" aria-label="Moves lane">${moves}</div></div>`;
 
     // Drums and melody loop under the whole song; each bar can be switched off.
     const loopRow = (key, name, label, part, any, marks) => `<div class="track drum-lane" ${part.mute ? 'data-muted' : ''}><div class="track-head">
       <button type="button" class="track-name" data-open="${key}">${name}</button>
       <button type="button" class="btn mute" data-mute="${key}" aria-pressed="${part.mute}" aria-label="Mute the ${label}">Mute</button></div>
-      <div class="lane" data-lane="${key}">${Array.from({ length: project.song.bars }, (_, b) => {
-        const on = any && !part.skip.includes(b);
-        return `<button type="button" class="drum-bar" data-loop="${key}" data-at="${b}" aria-pressed="${on}" ${any ? '' : 'disabled'}
+      <div class="lane" data-lane="${key}">${any ? '' : `<button type="button" class="lane-add" data-open="${key}">Add ${label}</button>`}${!any ? '' : Array.from({ length: project.song.bars }, (_, b) => {
+        const on = !part.skip.includes(b);
+        return `<button type="button" class="drum-bar" data-loop="${key}" data-at="${b}" aria-pressed="${on}"
           aria-label="${name} in bar ${b + 1}" style="left:${b * STEPS_PER_BAR * w}px;width:${STEPS_PER_BAR * w}px">${on ? marks(part, b) : ''}</button>`;
       }).join('')}</div></div>`;
     const loops = loopRow('drums', 'Drums', 'drums', project.drums, hasDrums(project.drums), drumMarks)
@@ -197,6 +208,11 @@ export class Timeline {
       const el = this.rows.querySelector(`.clip[data-id="${this.focusId}"]`);
       if (el && document.activeElement !== el) el.focus({ preventScroll: false });
     }
+  }
+
+  /** Point out which loop row is open in the editor, or none. */
+  mark(key = '') {
+    this.grid.dataset.editing = key;
   }
 
   /** Move the playhead to `step` (a float), or hide it with null. Follows it while playing. */

@@ -4,13 +4,15 @@ import { clipSteps } from '../audio/song.js';
 import { esc, twoTap } from './dom.js';
 
 const nudgeText = (v) => (!v ? 'On the grid' : `${Math.abs(Math.round(v * 100))}% ${v < 0 ? 'early' : 'late'}`);
-const stepsText = (n) => `${Math.round(n * 100) / 100} ${n === 1 ? 'step' : 'steps'}`;
+const stepsText = (n) => (n >= 64 ? `${Math.round((n / 16) * 10) / 10} bars` : `${Math.round(n * 100) / 100} ${n === 1 ? 'step' : 'steps'}`);
 
 export class Strip {
   /** @param {HTMLElement} root @param {import('../state.js').Project} project */
-  constructor(root, project, { onEffects } = {}) {
+  constructor(root, project, { onEffects, onEdit, onFill } = {}) {
     this.root = root;
     this.onEffects = onEffects;
+    this.onEdit = onEdit;
+    this.onFill = onFill;
     this.project = project;
     this.shape = '';
   }
@@ -32,7 +34,7 @@ export class Strip {
     else if (trackIndex >= 0) this.track(p.song.tracks[trackIndex], trackIndex, fresh);
     else if (move) this.move(move, fresh);
     else if (fresh) {
-      this.root.innerHTML = '<p class="note">Tap an empty spot on a track to place what is chosen in Place. Drag a clip to move it, drag its right edge to shorten it. Tap a track name for its volume, a bar number to loop that bar.</p>';
+      this.root.innerHTML = '<p class="note">Tap a clip to change it, or an empty spot to add one. Drag to move, drag the right edge to shorten. Tap a bar number to loop that bar.</p>';
     }
   }
 
@@ -49,11 +51,13 @@ export class Strip {
     const whole = clip.pad === -1;
     if (fresh) {
       this.root.innerHTML = `<strong class="strip-title">${esc(sound.name)}${whole ? '' : `, pad ${clip.pad + 1}`}</strong>
+        <button type="button" class="btn" data-el="edit" title="Chop it, flip it, change its pads">Edit sound</button>
+        <button type="button" class="btn" data-el="fill" title="Repeats it until the end of the song">Fill the song</button>
         ${this.lengthButtons('strip-len')}
         <button type="button" class="btn" data-el="full">Full length</button>
-        <label class="field-inline" for="strip-nudge">Nudge <input type="range" id="strip-nudge" data-el="nudge" min="-50" max="50" step="1"><output data-el="nudge-out"></output></label>
-        ${whole ? `<label class="check"><input type="checkbox" id="strip-match" data-el="match"> Follow the song's tempo</label>
-        <label class="field-inline" for="strip-tempo">Its own tempo <input type="number" id="strip-tempo" data-el="tempo" min="30" max="300" step="0.1" inputmode="decimal"></label>` : ''}`;
+        <label class="field-inline" for="strip-nudge" data-more>Nudge <input type="range" id="strip-nudge" data-el="nudge" min="-50" max="50" step="1"><output data-el="nudge-out"></output></label>
+        ${whole ? `<label class="check" data-more><input type="checkbox" id="strip-match" data-el="match"> Follow the song's tempo</label>
+        <label class="field-inline" for="strip-tempo" data-more>Its own tempo <input type="number" id="strip-tempo" data-el="tempo" min="30" max="300" step="0.1" inputmode="decimal"></label>` : ''}`;
       const step = (dir) => {
         const now = clip.len ?? clipSteps(p, clip);
         const next = dir > 0 ? Math.floor(now + 1.001) : Math.ceil(now - 1.001);
@@ -61,6 +65,8 @@ export class Strip {
       };
       this.q('shorter').addEventListener('click', () => step(-1));
       this.q('longer').addEventListener('click', () => step(1));
+      this.q('edit').addEventListener('click', () => this.onEdit(clip.id));
+      this.q('fill').addEventListener('click', () => this.onFill(clip.id));
       this.q('full').addEventListener('click', () => p.setClip(clip.id, { len: null }));
       this.q('nudge').addEventListener('input', (e) => p.setClip(clip.id, { nudge: Number(e.target.value) / 100 }));
       this.q('nudge').addEventListener('dblclick', () => p.setClip(clip.id, { nudge: 0 }));
