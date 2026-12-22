@@ -5,7 +5,7 @@ import { downloadsAvailable } from '../claude.js';
 
 export class ProjectDialog {
   /**
-   * @param {{onExport:(o:{tail:boolean})=>Promise<string>, onCopy:()=>Promise<string>,
+   * @param {{onExport:(o:{tail:boolean, kind:'wav'|'mp3', say:(text:string)=>void})=>Promise<string>, onCopy:()=>Promise<string>,
    *   onBounce:()=>Promise<string>, onPaste:(text:string)=>Promise<string|null>, onNew:()=>Promise<void>}} handlers
    */
   constructor(handlers) {
@@ -24,11 +24,13 @@ export class ProjectDialog {
     downloadsAvailable().then((ok) => {
       $('export-row').hidden = !ok;
       $('export-note').textContent = ok
-        ? 'The whole song as it plays, in a zip file. Muted tracks are left out.'
+        ? 'The whole song as it plays. Muted tracks are left out. A WAV comes in a zip file.'
         : 'Saving files does not work in this view. Make your own copy of this page to export.';
     });
-    const exportBtn = $('export-wav');
-    exportBtn.addEventListener('click', () => this.busy(exportBtn, 'Mixing the song', () => handlers.onExport({ tail: $('export-tail').checked })));
+    for (const kind of ['wav', 'mp3']) {
+      const b = $(`export-${kind}`);
+      b.addEventListener('click', () => this.busy(b, 'Mixing the song', () => handlers.onExport({ tail: $('export-tail').checked, kind, say: (t) => this.say(t) })));
+    }
 
     const bounce = $('song-bounce');
     bounce.addEventListener('click', () => this.busy(bounce, 'Mixing the song', () => handlers.onBounce()));

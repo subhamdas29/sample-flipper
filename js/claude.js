@@ -83,7 +83,7 @@ export const claudeTrouble = (err) => ({
 
 /**
  * Offer a file to the person.
- * @returns {Promise<'saved'|'missing'|'declined'|'busy'|'unavailable'|'too_large'>}
+ * @returns {Promise<'saved'|'missing'|'declined'|'busy'|'unavailable'|'too_large'|'wrong_kind'>}
  */
 export async function saveFile(filename, data) {
   const downloads = await downloadsPromise;
@@ -95,6 +95,7 @@ export async function saveFile(filename, data) {
     if (err?.code === 'declined') return 'declined';
     if (err?.code === 'rate_limited') return 'busy';
     if (err?.code === 'too_large') return 'too_large';
+    if (err?.code === 'rejected_extension') return 'wrong_kind';
     return 'unavailable';
   }
 }
