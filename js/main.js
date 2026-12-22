@@ -8,6 +8,7 @@ import { decodeBytes, looksLikeAudio, DecodeError } from './audio/decode.js';
 import { DEMO, DEMO_BASS, DEMO_SOUNDS } from './audio/demo.js';
 import { equalSlices, moveBoundary, pointsFromHits, pointsFromBeats } from './audio/chop.js';
 import { SongPlayer, renderSong, clipSteps, stepSeconds } from './audio/song.js';
+import { releaseVoice } from './audio/voice.js';
 import { encodeWav } from './audio/wav.js';
 import { makeZip } from './audio/zip.js';
 import { Project, migrateV1, newId } from './state.js';
@@ -25,6 +26,13 @@ import { Strip } from './ui/strip.js';
 import { Moves } from './ui/moves.js';
 import { FlipBox } from './ui/flipbox.js';
 import { ProjectDialog } from './ui/project.js';
+import { BeatBox } from './ui/beatbox.js';
+import { Rack } from './ui/rack.js';
+import { PackBox } from './ui/packbox.js';
+import { packBuffer } from './audio/pack.js';
+import { useBeat, useKit, useHit, hasDrums } from './drums.js';
+import { pluginPrompt, cleanPlugin, pluginFromWords } from './plugin.js';
+import { swellInto } from './audio/swell.js';
 import { $, esc } from './ui/dom.js';
 
 const project = new Project();
@@ -40,17 +48,25 @@ const audioKey = (id) => `audio:${id}`;
 document.getElementById('app-name').textContent = APP_NAME;
 
 // ---------- Toast ----------
+// Messages that arrive together are shown together, so none is lost.
 let toastTimer = null;
+let toasts = [];
 function toast(message, ms = 4000) {
   const el = $('toast');
-  el.textContent = message;
+  const now = performance.now();
+  toasts = toasts.filter((t) => now - t.at < 1500 && t.message !== message).slice(-1);
+  toasts.push({ message, at: now });
+  el.textContent = toasts.map((t) => t.message).join(' ');
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), ms);
+  toastTimer = setTimeout(() => (el.hidden = true), ms * toasts.length);
 }
 
 // ---------- Saving ----------
 const saveProject = store.debounced('project', () => project.toJSON());
+// Phones may close a page as soon as it is out of sight, so do not wait to save then.
+document.addEventListener('visibilitychange', () => document.hidden && store.flushAll());
+window.addEventListener('pagehide', () => store.flushAll());
 project.addEventListener('change', (e) => {
   if (!saveEnabled || e.detail.what === 'drag') return;
   saveProject();
@@ -60,11 +76,11 @@ project.addEventListener('change', (e) => {
 
 // ---------- Undo ----------
 const history = new History(project, (json) => {
-  const playing = player.playing;
+  const { playing, only } = player;
   const durations = new Map([...buffers].map(([id, b]) => [id, b.duration]));
   project.restore(json, durations);
   saveProject();
-  if (playing && !player.playing) player.play();
+  if (playing && !player.playing) player.play(only);
 });
 history.addEventListener('change', () => {
   $('undo').disabled = !history.canUndo;
@@ -116,7 +132,144 @@ const inspector = new Inspector({
   onPlay: () => press(project.selected),
   onReset: () => project.resetPad(project.selected),
   onFocus: () => wave.focusChop(project.selected),
+  onEffects: () => openEffects(`pad:${project.activeId}:${project.selected}`),
+  onBounce: () => bouncePad((mix) => mix, 'made'),
+  onSwell: () => bouncePad(swellInto, 'swell'),
 });
+
+// ---------- Views ----------
+// The song stays on screen; the part above it changes.
+function showView(name) {
+  $('app').dataset.view = name;
+  for (const el of document.querySelectorAll('[data-in]')) el.hidden = el.dataset.in !== name;
+  for (const b of $('view-tabs').children) b.setAttribute('aria-pressed', String(b.dataset.view === name));
+  render('drums');
+  render('fx');
+}
+$('view-tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-view]');
+  if (b) showView(b.dataset.view);
+});
+function openEffects(target) {
+  rack.show(target);
+  showView('effects');
+  window.scrollTo({ top: 0 });
+  $('rack-target').focus({ preventScroll: true });
+}
+
+const beatbox = new BeatBox(project, {
+  onPlay: () => toggleSong('drums'),
+  onHear: (row, step) => {
+    if (!player.playing) engine.hit(row, step);
+  },
+  onBeat(name) {
+    let beat;
+    project.batch(() => {
+      project.editDrums((d) => (beat = useBeat(d, name)));
+      // An empty song takes the beat's own speed; otherwise the song keeps its own.
+      if (!project.song.tracks.some((t) => t.clips.length)) project.setTempo(beat.tempo);
+    });
+    if (Math.abs(beat.tempo - project.song.tempo) > 8) toast(`${name} is usually played at tempo ${beat.tempo}. The song is at ${project.song.tempo}.`);
+    if (!player.playing) toggleSong('drums');
+  },
+  onKit: (name) => project.editDrums((d) => useKit(d, name)),
+  onHit(row, id) {
+    const [sound, pad] = id.split('|');
+    project.editDrums((d) => {
+      if (pad === undefined) useHit(d.rows[row], id);
+      else d.rows[row].chop = { sound, pad: Number(pad) };
+    });
+  },
+  onEffects: openEffects,
+});
+
+const rack = new Rack(project, {
+  onHear(target) {
+    const [kind, id, pad] = target.split(':');
+    if (kind === 'pad') hearClip({ sound: id, pad: Number(pad) });
+    else if (kind === 'row') engine.hit(Number(id));
+    else if (!player.playing) player.play(kind === 'drums' && hasDrums(project.drums) ? 'drums' : null);
+  },
+  async onDescribe(words, name, signal) {
+    engine.unlock(); // while the press still counts
+    try {
+      const made = cleanPlugin(await askJson(pluginPrompt(words, name.replace(/ \(\d+\)$/, '')), { signal, seconds: 30 }));
+      if (!made) throw new Error('unusable chain');
+      return { ...made, name: made.name || words.slice(0, 32), text: `Claude made "${made.name || words}". Change any knob, or save it.` };
+    } catch (err) {
+      const made = pluginFromWords(words);
+      return { ...made, text: `${claudeTrouble(err)}, so this is the closest ready-made chain: ${made.name}.` };
+    }
+  },
+  load: () => store.get('chains'),
+  save: (saved) => store.set('chains', saved),
+});
+
+let packVoice = null;
+const hushPack = () => {
+  try {
+    packVoice?.stop();
+  } catch {
+    // Already over.
+  }
+  packVoice = null;
+};
+const packBox = new PackBox({
+  onHear(key) {
+    const ctx = engine.unlock();
+    hushPack();
+    player.stop();
+    packVoice = ctx.createBufferSource();
+    packVoice.buffer = packBuffer(key);
+    packVoice.connect(engine.master);
+    packVoice.start();
+  },
+  onStop: hushPack,
+  async onAdd(item) {
+    const buf = packBuffer(item.key);
+    const problem = noRoom(buf.duration);
+    if (problem) return problem;
+    history.commit();
+    const single = item.key.startsWith('hit-');
+    addMade({ name: item.name, source: 'demo', demo: item.key, tempo: item.tempo, match: !!item.tempo }, buf, single);
+    history.commit();
+    return null;
+  },
+});
+
+/** Why a sound this long cannot be added, or null. */
+function noRoom(seconds) {
+  if (project.full) return `A project holds up to ${MAX_SOUNDS} sounds. Remove one to add another.`;
+  if (totalSeconds() + seconds > MAX_TOTAL_SECONDS) return `Sounds in one project can add up to ${MAX_TOTAL_SECONDS / 60} minutes. Remove a sound to make room.`;
+  return null;
+}
+
+/** Add audio made here. `single` keeps it as one chop. */
+function addMade(meta, buf, single) {
+  const id = newId('s');
+  keepAudio(id, buf);
+  return project.addSound({ ...meta, id }, buf.duration, single ? [0, buf.duration] : equalSlices(buf.duration, 16), single ? 'hits' : 16);
+}
+
+/** Add a rendered mix as a new sound and store it like an upload. */
+async function addRender(name, mix, single) {
+  const problem = noRoom(mix.duration);
+  if (problem) return problem;
+  history.commit();
+  const { id } = addMade({ name, source: 'made', tempo: single ? 0 : project.song.tempo, match: !single }, mix, single);
+  history.commit();
+  const saved = await store.set(audioKey(id), { name, type: 'audio/wav', bytes: encodeWav(mix) });
+  return saved ? null : 'This sound will not be remembered after you close the page, because storage is blocked here.';
+}
+
+async function bouncePad(change, word) {
+  const index = project.selected;
+  const name = project.active.name.replace(/\.[a-z0-9]{2,4}$/i, '');
+  if (!project.chop(index)) return;
+  const mix = await change(await engine.renderPart({ sound: project.activeId, pad: index }));
+  const title = `${name} ${index + 1} ${word}`;
+  toast((await addRender(title, mix, true)) || `Added ${title} to your sounds.`);
+}
 
 // ---------- Sounds and song ----------
 const soundList = new SoundList($('sounds'), {
@@ -155,9 +308,15 @@ const timeline = new Timeline($('song-scroll'), {
   onMoveLength: (id, len) => project.setMove(id, { len }),
   onRemoveMove: (id) => project.removeMove(id),
   onZoom: renderSongBar,
+  onMuteDrums: (mute) => project.editDrums((d) => (d.mute = mute)),
+  onDrumBar: (bar) => project.editDrums((d) => (d.skip = d.skip.includes(bar) ? d.skip.filter((b) => b !== bar) : [...d.skip, bar])),
+  onOpenDrums() {
+    showView('drums');
+    window.scrollTo({ top: 0 });
+  },
 });
 
-const strip = new Strip($('strip'), project);
+const strip = new Strip($('strip'), project, { onEffects: openEffects });
 
 const moves = new Moves($('moves'), {
   onHold(type) {
@@ -168,30 +327,22 @@ const moves = new Moves($('moves'), {
 });
 
 /** Play a clip right now, the way the song would. One at a time, so taps do not pile up. */
-let auditionVoice = null;
+let auditioned = [];
+function hush() {
+  for (const v of auditioned) releaseVoice(engine.ctx, v);
+  auditioned = [];
+}
+function hearClip(clip) {
+  hush();
+  auditioned = engine.playClip(clip);
+}
 function audition(clip) {
-  if (player.playing) return;
-  const ctx = engine.unlock();
-  if (auditionVoice) {
-    try {
-      auditionVoice.src.stop();
-    } catch {
-      // Already ended.
-    }
-  }
-  auditionVoice = engine.playAt(clip.sound, project.clipChop(clip), project.clipSettings(clip), ctx.currentTime + 0.001,
-    undefined, project.clipOptions(clip));
+  if (!player.playing) hearClip(clip);
 }
 
-function toggleSong() {
-  if (auditionVoice) {
-    try {
-      auditionVoice.src.stop();
-    } catch {
-      // Already ended.
-    }
-  }
-  player.toggle();
+function toggleSong(only = null) {
+  hush();
+  player.toggle(only);
 }
 
 function brushOptions() {
@@ -206,8 +357,11 @@ let brushKey = '';
 function renderSongBar() {
   const song = project.song;
   const playBtn = $('song-play');
-  playBtn.textContent = player.playing ? 'Stop song' : 'Play song';
-  playBtn.setAttribute('aria-pressed', String(player.playing));
+  const songOn = player.playing && !player.only;
+  playBtn.textContent = songOn ? 'Stop song' : 'Play song';
+  playBtn.setAttribute('aria-pressed', String(songOn));
+  $('bar-play').textContent = player.playing ? 'Stop' : 'Play';
+  $('bar-play').setAttribute('aria-pressed', String(player.playing));
   const tempo = $('song-tempo');
   if (document.activeElement !== tempo) tempo.value = String(song.tempo);
   $('song-bars').value = String(song.bars);
@@ -233,7 +387,11 @@ $('brush').addEventListener('change', (e) => {
   const [sound, pad] = e.target.value.split('|');
   project.setBrush(sound, Number(pad));
 });
-$('song-play').addEventListener('click', toggleSong);
+$('song-play').addEventListener('click', () => toggleSong());
+$('bar-play').addEventListener('click', () => {
+  if (player.playing) player.stop();
+  else toggleSong();
+});
 $('song-tempo').addEventListener('change', (e) => {
   project.setTempo(e.target.value);
   e.target.value = String(project.song.tempo);
@@ -264,7 +422,8 @@ $('song-zoom-in').addEventListener('click', () => timeline.zoomBy(1));
 $('song-zoom-out').addEventListener('click', () => timeline.zoomBy(-1));
 player.addEventListener('state', () => {
   renderSongBar();
-  if (!player.playing) timeline.setPlayhead(null);
+  beatbox.update(player.playing && player.only === 'drums');
+  if (!player.playing || player.only) timeline.setPlayhead(null);
 });
 
 function press(index) {
@@ -275,6 +434,15 @@ function press(index) {
 }
 
 function render(what) {
+  const { view } = $('app').dataset;
+  if (view === 'drums' && ['drums', 'sounds', 'sample', 'points'].includes(what)) beatbox.update();
+  if (view === 'effects' && what !== 'drag' && what !== 'select') rack.update();
+  if (what === 'drums') timeline.request(songState());
+  if (what === 'fx') {
+    pads.update(project, buffer, cssColor('--pad-wave', $('pads')));
+    return;
+  }
+  if (what === 'drums') return;
   if (what === 'song' || what === 'brush' || what === 'sounds') {
     if (what !== 'brush') timeline.request(songState());
     renderSongBar();
@@ -307,7 +475,7 @@ function render(what) {
   wave.setTrim(sel.trimStart, sel.trimEnd);
   wave.setSelected(project.selected);
   pads.update(project, buffer, cssColor('--pad-wave', $('pads')));
-  inspector.update(project.selected, project.pads[project.selected], project.chop(project.selected));
+  inspector.update(project.selected, project.pads[project.selected], project.chop(project.selected), project);
   document.querySelectorAll('[data-chop]').forEach((b) => {
     b.setAttribute('aria-pressed', String(chopMode(b) === project.slices));
   });
@@ -404,7 +572,9 @@ window.addEventListener('keydown', (e) => {
   const onControl = t instanceof HTMLElement && t.closest('button, select, input, label, a');
   if (e.key === ' ' && !onControl) {
     e.preventDefault();
-    if (!e.repeat) toggleSong();
+    if (e.repeat) return;
+    if (player.playing) player.stop();
+    else toggleSong();
     return;
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !onControl && (project.selectedClip || project.selectedMove)) {
@@ -430,7 +600,11 @@ let lastLevel = 0;
 function frame() {
   if (engine.ctx) {
     wave.setPlayheads(engine.playheads());
-    timeline.setPlayhead(player.position());
+    const at = player.position();
+    timeline.setPlayhead(player.only ? null : at);
+    const { drums } = project;
+    beatbox.setNow(at === null || $('drums').hidden || (!player.only && drums.skip.includes(Math.floor(at / 16)))
+      ? -1 : Math.floor(at) % (drums.bars * 16));
     const level = Math.min(1, engine.level() * 1.2);
     const shown = Math.max(level, lastLevel * 0.85);
     if (Math.abs(shown - lastLevel) > 0.002) meterFill.style.transform = `scaleX(${shown.toFixed(3)})`;
@@ -625,6 +799,11 @@ new ProjectDialog({
     const result = await saveFile(`${name}.zip`, makeZip([{ name: `${name}.wav`, data: encodeWav(mix) }]));
     return SAVED[result];
   },
+  async onBounce() {
+    const mix = await renderSong(project, engine.sounds, { sampleRate: SAMPLE_RATE, tail: false });
+    const name = `Song ${stamp()}`;
+    return (await addRender(name, mix, false)) || `Added ${name} to your sounds.`;
+  },
   onCopy: () => encodeProject(project.toJSON()),
   async onPaste(text) {
     const json = await decodeProject(text);
@@ -650,8 +829,8 @@ new ProjectDialog({
 async function audioFor(raw) {
   if (buffers.has(raw?.id)) return buffers.get(raw.id);
   if (raw?.source === 'demo') {
-    const demo = DEMO_SOUNDS[raw.demo] || DEMO_SOUNDS.loop;
-    return demo.render();
+    if (Object.hasOwn(DEMO_SOUNDS, raw.demo)) return DEMO_SOUNDS[raw.demo].render();
+    return packBuffer(raw.demo) || DEMO_SOUNDS.loop.render();
   }
   const audio = await store.get(audioKey(raw?.id));
   if (!audio?.bytes) return null;
@@ -722,6 +901,16 @@ async function startFresh() {
   project.setBrush(L, 0);
 }
 
+/** The typeface comes last, so a slow connection never holds the app up. */
+function loadFont() {
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap';
+  link.addEventListener('load', () => (document.documentElement.dataset.font = 'ready'));
+  link.addEventListener('error', () => (document.documentElement.dataset.font = 'none'));
+  document.head.append(link);
+}
+
 async function boot() {
   const saved = await upgrade(await store.get('project'));
   let restored = false;
@@ -737,6 +926,7 @@ async function boot() {
   prepareSoon();
   tidyStorage();
   document.documentElement.dataset.ready = 'true';
+  loadFont();
 }
 
 const ready = boot().catch((err) => {
@@ -746,7 +936,7 @@ const ready = boot().catch((err) => {
 
 // Handle for tests and debugging in the console.
 window.__app = {
-  engine, project, player, wave, timeline, ready, chop, analysisRanIn, history, flipBox,
+  engine, project, player, wave, timeline, beatbox, rack, packBox, showView, saved: store.flushAll, ready, chop, analysisRanIn, history, flipBox,
   get buffer() { return buffer; },
   get analysis() { return analyses.get(project.activeId); },
   renderSong: (o) => renderSong(project, engine.sounds, o),

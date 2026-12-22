@@ -6,7 +6,7 @@ import { downloadsAvailable } from '../claude.js';
 export class ProjectDialog {
   /**
    * @param {{onExport:(o:{tail:boolean})=>Promise<string>, onCopy:()=>Promise<string>,
-   *   onPaste:(text:string)=>Promise<string|null>, onNew:()=>Promise<void>}} handlers
+   *   onBounce:()=>Promise<string>, onPaste:(text:string)=>Promise<string|null>, onNew:()=>Promise<void>}} handlers
    */
   constructor(handlers) {
     this.el = $('project-dialog');
@@ -29,6 +29,9 @@ export class ProjectDialog {
     });
     const exportBtn = $('export-wav');
     exportBtn.addEventListener('click', () => this.busy(exportBtn, 'Mixing the song', () => handlers.onExport({ tail: $('export-tail').checked })));
+
+    const bounce = $('song-bounce');
+    bounce.addEventListener('click', () => this.busy(bounce, 'Mixing the song', () => handlers.onBounce()));
 
     $('project-copy').addEventListener('click', async () => {
       const text = await handlers.onCopy();

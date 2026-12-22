@@ -7,9 +7,18 @@ import { STEPS_PER_BAR, MOVES } from '../config.js';
 import { clipSteps } from '../audio/song.js';
 import { drawMini } from './waveform.js';
 import { esc } from './dom.js';
+import { hasDrums } from '../drums.js';
 
 const DRAG_START_PX = 6;
 const ZOOMS = [10, 14, 18, 24, 32, 44, 60];
+
+/** One bar of the beat as small marks, a line per drum. */
+function drumMarks(drums, bar) {
+  const from = (bar % drums.bars) * STEPS_PER_BAR;
+  const marks = drums.rows.flatMap((r, y) => Array.from({ length: STEPS_PER_BAR }, (_, s) =>
+    (r.steps[from + s] && !r.mute ? `<rect x="${s * 4 + 0.5}" y="${y * 4 + 0.5}" width="3" height="3"/>` : '')));
+  return `<svg viewBox="0 0 64 32" preserveAspectRatio="none" aria-hidden="true">${marks.join('')}</svg>`;
+}
 
 export class Timeline {
   /**
@@ -133,6 +142,17 @@ export class Timeline {
     const moveRow = `<div class="track move-row"><div class="track-head">Moves</div>
       <div class="lane" data-lane="moves" aria-label="Moves lane">${moves}</div></div>`;
 
+    const { drums } = project;
+    const any = hasDrums(drums);
+    const drumRow = `<div class="track drum-lane" ${drums.mute ? 'data-muted' : ''}><div class="track-head">
+      <button type="button" class="track-name" data-open="drums">Drums</button>
+      <button type="button" class="btn mute" data-mute="drums" aria-pressed="${drums.mute}" aria-label="Mute the drums">Mute</button></div>
+      <div class="lane" data-lane="drums">${Array.from({ length: project.song.bars }, (_, b) => {
+        const on = any && !drums.skip.includes(b);
+        return `<button type="button" class="drum-bar" data-drum-bar="${b}" aria-pressed="${on}" ${any ? '' : 'disabled'}
+          aria-label="Drums in bar ${b + 1}" style="left:${b * STEPS_PER_BAR * w}px;width:${STEPS_PER_BAR * w}px">${on ? drumMarks(drums, b) : ''}</button>`;
+      }).join('')}</div></div>`;
+
     const tracks = project.song.tracks.map((t, ti) => {
       const clips = t.clips.map((c) => {
         const sound = project.sound(c.sound);
@@ -155,7 +175,7 @@ export class Timeline {
         <div class="lane" data-track="${ti}" aria-label="${esc(t.name)} lane">${clips}</div></div>`;
     }).join('');
 
-    this.rows.innerHTML = ruler + moveRow + tracks;
+    this.rows.innerHTML = ruler + moveRow + drumRow + tracks;
 
     for (const el of this.rows.querySelectorAll('.clip:not(.move)')) {
       const found = project.findClip(el.dataset.id);
@@ -197,6 +217,20 @@ export class Timeline {
 
   onClick(e) {
     const mute = e.target.closest('[data-mute]');
+    if (mute?.dataset.mute === 'drums') {
+      this.h.onMuteDrums(mute.getAttribute('aria-pressed') !== 'true');
+      return;
+    }
+    const drumBar = e.target.closest('[data-drum-bar]');
+    if (drumBar) {
+      this.h.onDrumBar(Number(drumBar.dataset.drumBar));
+      return;
+    }
+    if (e.target.closest('[data-open]')) {
+      this.h.onOpenDrums();
+      return;
+    }
+    if (e.target.closest('[data-lane=drums]')) return;
     if (mute) {
       this.h.onMute(Number(mute.dataset.mute), mute.getAttribute('aria-pressed') !== 'true');
       return;

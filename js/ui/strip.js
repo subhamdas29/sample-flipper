@@ -8,8 +8,9 @@ const stepsText = (n) => `${Math.round(n * 100) / 100} ${n === 1 ? 'step' : 'ste
 
 export class Strip {
   /** @param {HTMLElement} root @param {import('../state.js').Project} project */
-  constructor(root, project) {
+  constructor(root, project, { onEffects } = {}) {
     this.root = root;
+    this.onEffects = onEffects;
     this.project = project;
     this.shape = '';
   }
@@ -84,7 +85,9 @@ export class Strip {
     if (fresh) {
       this.root.innerHTML = `<label class="field-inline" for="strip-name">Name <input type="text" id="strip-name" data-el="name" maxlength="24"></label>
         <label class="field-inline" for="strip-volume">Volume <input type="range" id="strip-volume" data-el="volume" min="0" max="150" step="1"><output data-el="volume-out"></output></label>
+        <button type="button" class="btn" data-el="fx">Effects</button>
         <button type="button" class="btn quiet" data-el="remove">Remove track</button>`;
+      this.q('fx').addEventListener('click', () => this.onEffects(`track:${track.id}`));
       this.q('name').addEventListener('change', (e) => p.setTrack(at(), { name: e.target.value }));
       this.q('volume').addEventListener('input', (e) => p.setTrack(at(), { volume: Number(e.target.value) / 100 }));
       this.q('volume').addEventListener('dblclick', () => p.setTrack(at(), { volume: 1 }));

@@ -1,6 +1,7 @@
 // Controls for the selected pad.
 import { PAD_DEFAULTS } from '../config.js';
-import { $, sliders } from './dom.js';
+import { MAX_LAYERS } from '../state.js';
+import { $, esc, sliders } from './dom.js';
 
 export function pitchText(steps) {
   if (!steps) return 'Original';
@@ -34,7 +35,8 @@ const MAIN = [
 ].map((f) => ({ ...f, reset: PAD_DEFAULTS[f.key] }));
 
 export class Inspector {
-  /** @param {{onChange:(patch:object)=>void, onPlay:()=>void, onReset:()=>void, onFocus:()=>void}} handlers */
+  /** @param {{onChange:(patch:object)=>void, onPlay:()=>void, onReset:()=>void, onFocus:()=>void,
+   *   onEffects:()=>void, onBounce:()=>void, onSwell:()=>void}} handlers */
   constructor(handlers) {
     this.root = $('inspector');
     this.title = $('insp-title');
@@ -61,9 +63,51 @@ export class Inspector {
     });
     reset.addEventListener('click', handlers.onReset);
     focus.addEventListener('click', handlers.onFocus);
+    for (const [id, fn] of [['fx', handlers.onEffects], ['bounce', handlers.onBounce], ['swell', handlers.onSwell]]) {
+      this.buttons[id] = $(`insp-${id}`);
+      this.buttons[id].addEventListener('click', fn);
+    }
+    const layer = $('layer-add');
+    layer.addEventListener('change', () => {
+      const [sound, n] = layer.value.split('|');
+      layer.value = '';
+      if (sound) handlers.onChange({ layers: [...this.layers, { sound, pad: Number(n), volume: 0.8 }] });
+    });
+    const list = $('layer-list');
+    list.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-drop]');
+      if (b) handlers.onChange({ layers: this.layers.filter((_, i) => i !== Number(b.dataset.drop)) });
+    });
+    list.addEventListener('input', (e) => {
+      const at = Number(e.target.dataset.level);
+      handlers.onChange({ layers: this.layers.map((l, i) => (i === at ? { ...l, volume: Number(e.target.value) / 100 } : l)) });
+    });
   }
 
-  update(index, pad, chop) {
+  /** Chops that play along with this pad. */
+  showLayers(index, pad, project) {
+    this.layers = pad.layers;
+    const others = project.sounds.map((s) => `<optgroup label="${esc(s.name)}">${Array.from({ length: s.points.length - 1 }, (_, i) =>
+      (s.id === project.activeId && i === index ? '' : `<option value="${s.id}|${i}">${esc(s.name)}, pad ${i + 1}</option>`)).join('')}</optgroup>`).join('');
+    const add = $('layer-add');
+    const html = `<option value="">Add a chop</option>${others}`;
+    if (html !== this.layerHtml) add.innerHTML = this.layerHtml = html;
+    add.disabled = pad.layers.length >= MAX_LAYERS;
+    const list = $('layer-list');
+    const shape = JSON.stringify([project.activeId, index, pad.layers.map((l) => [l.sound, l.pad, project.sound(l.sound)?.name])]);
+    if (shape !== this.layerShape) {
+      list.innerHTML = pad.layers.map((l, i) => {
+        const name = `${esc(project.sound(l.sound)?.name || 'Missing sound')}, pad ${l.pad + 1}`;
+        return `<div class="layer"><span>${name}</span><input type="range" min="0" max="100" data-level="${i}" aria-label="Volume of ${name}">
+          <button type="button" class="btn quiet" data-drop="${i}" aria-label="Remove ${name}">Remove</button></div>`;
+      }).join('');
+    }
+    this.layerShape = shape;
+    list.querySelectorAll('[data-level]').forEach((el, i) => (el.value = String(Math.round(pad.layers[i].volume * 100))));
+  }
+
+  update(index, pad, chop, project) {
+    this.showLayers(index, pad, project);
     this.title.textContent = `Pad ${index + 1}`;
     this.range.textContent = chop
       ? `${chop.start.toFixed(2)} to ${chop.end.toFixed(2)} s, ${Math.round((chop.end - chop.start) * 1000)} ms`
