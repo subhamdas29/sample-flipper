@@ -1,7 +1,6 @@
 // Boots the app: loads the saved project or the demo, then wires the views to the engine.
 import { APP_NAME, PAD_KEYS, SAMPLE_RATE, SLICE_CHOICES, MAX_SOUNDS, MAX_TOTAL_SECONDS, MAX_TRACKS, BAR_CHOICES } from './config.js';
 import { analyseBuffer, analysisRanIn } from './audio/analyser.js';
-import { loopTempo } from './audio/analysis.js';
 import { describeChops } from './audio/features.js';
 import { Engine } from './audio/engine.js';
 import { decodeBytes, looksLikeAudio, DecodeError } from './audio/decode.js';
@@ -28,9 +27,14 @@ import { FlipBox } from './ui/flipbox.js';
 import { ProjectDialog } from './ui/project.js';
 import { BeatBox } from './ui/beatbox.js';
 import { Rack } from './ui/rack.js';
+import { Roll } from './ui/roll.js';
 import { PackBox } from './ui/packbox.js';
 import { packBuffer } from './audio/pack.js';
 import { useBeat, useKit, useHit, hasDrums } from './drums.js';
+import { cleanLines, hasNotes, randomLines, setMood, tunePrompt, MOODS } from './tune.js';
+import { prepareNote } from './audio/notes.js';
+import { guessNotes } from './audio/key.js';
+import { loopTempo, mixDown } from './audio/analysis.js';
 import { pluginPrompt, cleanPlugin, pluginFromWords } from './plugin.js';
 import { swellInto } from './audio/swell.js';
 import { $, esc } from './ui/dom.js';
@@ -95,13 +99,16 @@ let prepareTimer = null;
 function prepareSoon() {
   clearTimeout(prepareTimer);
   prepareTimer = setTimeout(() => {
-    const jobs = project.pads.map((pad, i) => [project.activeId, project.chop(i), pad]);
+    const jobs = project.pads.map((pad, i) => () => engine.prepare(project.activeId, project.chop(i), pad));
+    const { tune } = project;
+    const dur = stepSeconds(project.song.tempo);
+    tune.parts.forEach((p, i) => p.notes.forEach((x) => jobs.push(() => prepareNote(tune, i, x, dur))));
     for (const t of project.song.tracks) {
-      for (const c of t.clips) jobs.push([c.sound, project.clipChop(c), project.clipSettings(c), project.clipOptions(c)]);
+      for (const c of t.clips) jobs.push(() => engine.prepare(c.sound, project.clipChop(c), project.clipSettings(c), project.clipOptions(c)));
     }
     const work = () => {
       const until = performance.now() + 12;
-      while (jobs.length && performance.now() < until) engine.prepare(...jobs.shift());
+      while (jobs.length && performance.now() < until) jobs.shift()();
       if (jobs.length) prepareTimer = setTimeout(work, 16);
     };
     work();
@@ -144,6 +151,7 @@ function showView(name) {
   for (const el of document.querySelectorAll('[data-in]')) el.hidden = el.dataset.in !== name;
   for (const b of $('view-tabs').children) b.setAttribute('aria-pressed', String(b.dataset.view === name));
   render('drums');
+  render('tune');
   render('fx');
 }
 $('view-tabs').addEventListener('click', (e) => {
@@ -183,11 +191,58 @@ const beatbox = new BeatBox(project, {
   onEffects: openEffects,
 });
 
+/** Put new notes in, for one line or all three, and let them be heard. */
+function useLines(lines) {
+  history.commit();
+  project.editTune((t) => lines.forEach((notes, i) => notes && (t.parts[i].notes = notes)));
+  history.commit();
+  if (!player.playing) toggleSong('tune');
+}
+const chanceLines = (only) => randomLines(project.tune).map((l, i) => (only === null || only === i ? l : null));
+
+const roll = new Roll(project, {
+  onPlay: () => toggleSong('tune'),
+  onHear(line, notes) {
+    if (player.playing) return;
+    hush();
+    auditioned = notes.map((x) => engine.note(line, x, stepSeconds(project.song.tempo))).filter(Boolean);
+  },
+  onMatch() {
+    const guess = buffer && guessNotes(mixDown(Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c))), buffer.sampleRate);
+    if (!guess) {
+      toast('No clear notes found in this sound, so nothing was changed.');
+      return;
+    }
+    project.editTune((t) => {
+      t.root = guess.root;
+      setMood(t, guess.mood);
+    });
+    toast(`Best guess: ${project.active.name} sounds ${MOODS[guess.mood].name.toLowerCase()}. The notes now fit it.`);
+  },
+  onRandom: (only) => useLines(chanceLines(only)),
+  async onWrite(words, only, signal) {
+    engine.unlock(); // while the press still counts
+    try {
+      const lines = cleanLines(await askJson(tunePrompt(project.tune, project.song.tempo, words, only), { signal, seconds: 45 }), project.tune, only);
+      if (!lines) throw new Error('unusable tune');
+      useLines(lines);
+      return 'Claude wrote this one. Change any note, or ask again.';
+    } catch (err) {
+      if (err?.why === 'cancelled') return 'Stopped. Your notes are as they were.';
+      useLines(chanceLines(only));
+      return `${claudeTrouble(err)}, so this tune was made by chance.`;
+    }
+  },
+  onEffects: openEffects,
+});
+
 const rack = new Rack(project, {
   onHear(target) {
     const [kind, id, pad] = target.split(':');
     if (kind === 'pad') hearClip({ sound: id, pad: Number(pad) });
     else if (kind === 'row') engine.hit(Number(id));
+    else if (kind === 'part') roll.h.onHear(Number(id), [{ n: 12, s: 0, len: 6, v: 0.8 }]);
+    else if (kind === 'tune' && !player.playing && hasNotes(project.tune)) player.play('tune');
     else if (!player.playing) player.play(kind === 'drums' && hasDrums(project.drums) ? 'drums' : null);
   },
   async onDescribe(words, name, signal) {
@@ -308,13 +363,15 @@ const timeline = new Timeline($('song-scroll'), {
   onMoveLength: (id, len) => project.setMove(id, { len }),
   onRemoveMove: (id) => project.removeMove(id),
   onZoom: renderSongBar,
-  onMuteDrums: (mute) => project.editDrums((d) => (d.mute = mute)),
-  onDrumBar: (bar) => project.editDrums((d) => (d.skip = d.skip.includes(bar) ? d.skip.filter((b) => b !== bar) : [...d.skip, bar])),
-  onOpenDrums() {
-    showView('drums');
+  onMuteLoop: (key, mute) => editLoop(key, (d) => (d.mute = mute)),
+  onLoopBar: (key, bar) => editLoop(key, (d) => (d.skip = d.skip.includes(bar) ? d.skip.filter((b) => b !== bar) : [...d.skip, bar])),
+  onOpenLoop(key) {
+    showView(key === 'tune' ? 'melody' : 'drums');
     window.scrollTo({ top: 0 });
   },
 });
+
+const editLoop = (key, fn) => (key === 'tune' ? project.editTune(fn) : project.editDrums(fn));
 
 const strip = new Strip($('strip'), project, { onEffects: openEffects });
 
@@ -423,6 +480,7 @@ $('song-zoom-out').addEventListener('click', () => timeline.zoomBy(-1));
 player.addEventListener('state', () => {
   renderSongBar();
   beatbox.update(player.playing && player.only === 'drums');
+  roll.update(player.playing && player.only === 'tune');
   if (!player.playing || player.only) timeline.setPlayhead(null);
 });
 
@@ -437,12 +495,13 @@ function render(what) {
   const { view } = $('app').dataset;
   if (view === 'drums' && ['drums', 'sounds', 'sample', 'points'].includes(what)) beatbox.update();
   if (view === 'effects' && what !== 'drag' && what !== 'select') rack.update();
-  if (what === 'drums') timeline.request(songState());
+  if (view === 'melody' && ['tune', 'sounds', 'sample', 'points'].includes(what)) roll.update();
+  if (what === 'drums' || what === 'tune') timeline.request(songState());
   if (what === 'fx') {
     pads.update(project, buffer, cssColor('--pad-wave', $('pads')));
     return;
   }
-  if (what === 'drums') return;
+  if (what === 'drums' || what === 'tune') return;
   if (what === 'song' || what === 'brush' || what === 'sounds') {
     if (what !== 'brush') timeline.request(songState());
     renderSongBar();
@@ -602,8 +661,10 @@ function frame() {
     wave.setPlayheads(engine.playheads());
     const at = player.position();
     timeline.setPlayhead(player.only ? null : at);
-    const { drums } = project;
-    beatbox.setNow(at === null || $('drums').hidden || (!player.only && drums.skip.includes(Math.floor(at / 16)))
+    const { drums, tune } = project;
+    roll.setNow(at === null || $('tune').hidden || player.only === 'drums' || (!player.only && tune.skip.includes(Math.floor(at / 16)))
+      ? null : at % (tune.bars * 16));
+    beatbox.setNow(at === null || $('drums').hidden || player.only === 'tune' || (!player.only && drums.skip.includes(Math.floor(at / 16)))
       ? -1 : Math.floor(at) % (drums.bars * 16));
     const level = Math.min(1, engine.level() * 1.2);
     const shown = Math.max(level, lastLevel * 0.85);
@@ -936,7 +997,7 @@ const ready = boot().catch((err) => {
 
 // Handle for tests and debugging in the console.
 window.__app = {
-  engine, project, player, wave, timeline, beatbox, rack, packBox, showView, saved: store.flushAll, ready, chop, analysisRanIn, history, flipBox,
+  engine, project, player, wave, timeline, beatbox, roll, rack, packBox, showView, saved: store.flushAll, ready, chop, analysisRanIn, history, flipBox,
   get buffer() { return buffer; },
   get analysis() { return analyses.get(project.activeId); },
   renderSong: (o) => renderSong(project, engine.sounds, o),

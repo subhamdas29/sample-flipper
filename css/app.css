@@ -140,9 +140,11 @@ h2.h { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: 0; }
 /* One part of the app at a time, above the song. */
 .app[data-view=drums] { grid-template-areas: "drums" "song"; }
 .app[data-view=effects] { grid-template-areas: "rack" "song"; }
+.app[data-view=melody] { grid-template-areas: "tune" "song"; }
 .app:not([data-view=sample]) { grid-template-columns: minmax(0, 1fr); }
 .drums-panel { grid-area: drums; }
 .rack-panel { grid-area: rack; }
+.tune-panel { grid-area: tune; }
 .panel[hidden], .field[hidden], .check[hidden], .seg[hidden], .btn[hidden] { display: none; }
 .views {
   position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px;
@@ -439,6 +441,45 @@ h3.h { margin: 0; font-size: 14px; font-weight: 600; }
 .rack-keep { padding: 10px 12px; border-top: 1px solid var(--line); }
 .rack-keep input { width: 180px; }
 
+/* Melody grid */
+.roll-bar { border-top: 1px solid var(--line); }
+.seg-value { display: grid; place-items: center; min-width: 40px; font-size: 14px; font-weight: 600; border-inline: 1px solid var(--line-strong); }
+.stack-box { display: grid; gap: 10px; padding: 12px; border-bottom: 1px solid var(--line); }
+.stack-box[hidden] { display: none; }
+.stack-box p { margin: 0; font-size: 14px; }
+#stack-list .btn[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.roll-scroll { display: flex; overflow-x: auto; overscroll-behavior-x: contain; border-bottom: 1px solid var(--line); }
+.roll-keys { position: sticky; left: 0; z-index: 3; flex: 0 0 56px; background: var(--panel); border-right: 1px solid var(--line-strong); }
+.roll-keys button {
+  display: block; width: 100%; height: 30px; padding: 0 6px; border: 0; border-bottom: 1px solid var(--line); background: var(--raised);
+  color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; text-align: right; cursor: pointer; touch-action: manipulation;
+}
+.roll-keys button:hover, .roll-keys button:active { background: var(--clip); }
+.roll-keys button:focus-visible { outline-offset: -2px; }
+.roll-area { position: relative; flex: 0 0 auto; background: var(--lane); cursor: pointer; touch-action: pan-x pan-y; }
+.roll-area[data-erasing] { cursor: crosshair; }
+#roll-rows > div { height: 30px; border-bottom: 1px solid var(--grid-beat); }
+#roll-rows > [data-home] { background: var(--clip); }
+#roll-rows > [data-off] { background: var(--grid-beat); }
+#roll-rows::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background:
+    repeating-linear-gradient(to right, var(--grid-bar) 0 1px, transparent 1px calc(var(--step) * 16)),
+    repeating-linear-gradient(to right, var(--grid-beat) 0 1px, transparent 1px calc(var(--step) * 4)),
+    repeating-linear-gradient(to right, var(--grid-step) 0 1px, transparent 1px var(--step));
+}
+.note-box {
+  position: absolute; height: 29px; padding: 0; border: 1px solid var(--panel); border-radius: 4px; cursor: grab; touch-action: none;
+  background: linear-gradient(var(--ink), var(--ink)) bottom / 100% calc(var(--v) * 100%) no-repeat var(--clip-edge);
+}
+.note-box::after { content: ""; position: absolute; right: 3px; top: 7px; bottom: 7px; width: 2px; background: var(--panel); opacity: 0.6; }
+.note-box[aria-pressed=true] { background: var(--accent); }
+.roll-area[data-erasing] .note-box { cursor: crosshair; }
+.ghost { position: absolute; height: 29px; border-radius: 4px; background: var(--ink); opacity: 0.1; pointer-events: none; }
+.roll-now { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--accent); pointer-events: none; }
+.roll-now[hidden] { display: none; }
+.tune-panel .fields[hidden] { display: none; }
+
 /* Layered chops */
 .layers { display: grid; gap: 4px; }
 .layer { display: grid; grid-template-columns: minmax(0, 1fr) 100px auto; align-items: center; gap: 8px; font-size: 14px; }
@@ -492,7 +533,10 @@ h3.h { margin: 0; font-size: 14px; font-weight: 600; }
   .sounds { padding: 8px 10px; }
   .brush-field select { max-width: 52vw; }
   .views { padding-inline: 12px; gap: 4px; }
-  .view-tab { padding: 0 11px; }
+  .view-tab { padding: 0 8px; }
+  .drum-lane .track-head { gap: 2px; padding-left: 8px; }
+  .drum-lane .track-name { font-size: 13px; }
+  .drum-lane .btn.mute { padding: 0 5px; }
   :root { --drum-head: 116px; }
   .drum-name { font-size: 13px; }
   .drum-row .btn.mute { padding: 0 6px; }

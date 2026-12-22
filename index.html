@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fliplab</title>
-<meta name="claude:search" content="Fliplab is a sampler, drum machine and song maker for people who do not know music theory. Add your own sounds or the built-in ones, chop them by hits or beats, and play the pieces from 16 pads. Program drums on a step grid with ready-made beats, add effects such as reverb, echo and old record dust, or describe a sound and let Claude build the effects. Type a mood to flip a sound into a new loop, arrange it all on several tracks, and export a WAV in a zip.">
+<meta name="claude:search" content="Fliplab is a sampler, drum machine and song maker for people who do not know music theory. Chop your own sounds or the built-in ones and play the pieces from 16 pads. Program drums on a step grid, draw melodies where every note fits the mood or the sample, add effects, or describe a tune or a sound and let Claude make it. Type a mood to flip a sound into a new loop, arrange it all on several tracks, and export a WAV in a zip.">
 <link rel="icon" href="data:,">
 <meta name="color-scheme" content="light dark">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -34,6 +34,7 @@
   <div class="view-tabs" id="view-tabs">
     <button type="button" class="view-tab" data-view="sample" aria-pressed="true">Sample</button>
     <button type="button" class="view-tab" data-view="drums" aria-pressed="false">Drums</button>
+    <button type="button" class="view-tab" data-view="melody" aria-pressed="false">Melody</button>
     <button type="button" class="view-tab" data-view="effects" aria-pressed="false">Effects</button>
   </div>
 </nav>
@@ -169,6 +170,74 @@
         <button type="button" class="btn" id="drums-fx">Effects on all drums</button>
       </div>
       <div class="fields wide" id="drum-fields"></div>
+    </div>
+  </section>
+
+  <section class="panel tune-panel" id="tune" data-in="melody" aria-labelledby="tune-heading" hidden>
+    <div class="bar">
+      <div class="song-tools">
+        <h2 class="h" id="tune-heading">Melody</h2>
+        <button type="button" class="btn primary" id="tune-play" aria-pressed="false">Play melody</button>
+        <label class="field-inline" for="tune-mood">Mood <select id="tune-mood"></select></label>
+        <button type="button" class="btn" id="tune-match" title="Listens to the sound you are chopping and picks notes that fit it">Match my sample</button>
+        <label class="field-inline" for="tune-bars">Length <select id="tune-bars"></select></label>
+      </div>
+      <div class="song-tools">
+        <div class="seg" role="group" aria-label="Move the whole tune higher or lower">
+          <button type="button" class="seg-btn" id="tune-lower">Lower</button>
+          <output class="seg-value" id="tune-shift">0</output>
+          <button type="button" class="seg-btn" id="tune-higher">Higher</button>
+        </div>
+        <label class="check" title="Every row is a note that suits the mood"><input type="checkbox" id="tune-lock"> Only notes that fit</label>
+      </div>
+    </div>
+    <form class="flip-form" id="tune-form">
+      <label class="h" for="tune-words">Write one</label>
+      <input type="text" id="tune-words" maxlength="160" autocomplete="off" placeholder="Slow and hopeful, with long notes">
+      <label class="visually-hidden" for="tune-scope">What to write</label>
+      <select class="pick" id="tune-scope"><option value="all">All three lines</option><option value="line">Only this line</option></select>
+      <button type="submit" class="btn primary" id="tune-go">Write it</button>
+      <button type="button" class="btn" id="tune-random">Surprise me</button>
+    </form>
+    <p class="note rack-status" id="tune-status" role="status">Claude writes notes that fit the mood. Undo brings the old ones back.</p>
+    <div class="bar roll-bar">
+      <div class="seg" id="tune-lines" role="group" aria-label="Line of the tune"></div>
+      <div class="song-tools">
+        <button type="button" class="btn toggle" id="tune-erase" aria-pressed="false" title="Tap notes to remove them">Erase</button>
+        <button type="button" class="btn" id="tune-repeat" title="Copies bar 1 of this line over its other bars">Repeat bar 1</button>
+        <button type="button" class="btn" id="tune-clear">Clear line</button>
+      </div>
+    </div>
+    <div class="stack-box" id="stack-box" hidden>
+      <p class="muted">Pick a stack to hear it, then tap the grid to place it.</p>
+      <div class="chips" id="stack-list"></div>
+      <label class="check"><input type="checkbox" id="stack-rich"> Richer, with a fourth note</label>
+    </div>
+    <div class="roll-scroll" id="roll-scroll">
+      <div class="roll-keys" id="roll-keys"></div>
+      <div class="roll-area" id="roll-area">
+        <div id="roll-rows"></div>
+        <div id="roll-notes"></div>
+        <div class="roll-now" id="roll-now" hidden></div>
+      </div>
+    </div>
+    <p class="note" id="roll-hint">Tap the grid to add a note. Drag a note to move it, drag its right end to make it longer.</p>
+    <div class="step-box">
+      <div class="row"><button type="button" class="btn" id="note-add">Add next note</button>
+        <button type="button" class="btn" id="note-remove" disabled>Remove note</button></div>
+      <div class="fields wide" id="note-fields" hidden></div>
+    </div>
+    <div class="drum-settings">
+      <div class="row">
+        <h3 class="h" id="tune-title">Melody</h3>
+        <label class="field-inline" for="tune-sound">Sound <select id="tune-sound"></select></label>
+        <button type="button" class="btn mute" id="tune-mute" aria-pressed="false">Mute</button>
+        <button type="button" class="btn" id="tune-fx">Effects</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" id="tune-all-fx">Effects on all lines</button>
+      </div>
+      <div class="fields wide" id="tune-fields"></div>
+      <div class="fields wide" id="tune-all-fields"></div>
     </div>
   </section>
 

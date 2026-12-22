@@ -8,6 +8,7 @@ import { clipSteps } from '../audio/song.js';
 import { drawMini } from './waveform.js';
 import { esc } from './dom.js';
 import { hasDrums } from '../drums.js';
+import { TOP, hasNotes } from '../tune.js';
 
 const DRAG_START_PX = 6;
 const ZOOMS = [10, 14, 18, 24, 32, 44, 60];
@@ -17,6 +18,14 @@ function drumMarks(drums, bar) {
   const from = (bar % drums.bars) * STEPS_PER_BAR;
   const marks = drums.rows.flatMap((r, y) => Array.from({ length: STEPS_PER_BAR }, (_, s) =>
     (r.steps[from + s] && !r.mute ? `<rect x="${s * 4 + 0.5}" y="${y * 4 + 0.5}" width="3" height="3"/>` : '')));
+  return `<svg viewBox="0 0 64 32" preserveAspectRatio="none" aria-hidden="true">${marks.join('')}</svg>`;
+}
+
+/** One bar of the melody part as small lines. */
+function tuneMarks(tune, bar) {
+  const from = (bar % tune.bars) * STEPS_PER_BAR;
+  const marks = tune.parts.flatMap((p, i) => (p.mute ? [] : p.notes.filter((x) => x.s >= from && x.s < from + STEPS_PER_BAR).map((x) =>
+    `<rect x="${(x.s - from) * 4}" y="${(i * 10 + (1 - x.n / TOP) * 9).toFixed(1)}" width="${Math.min(64 - (x.s - from) * 4, x.len * 4 - 0.6)}" height="2"/>`)));
   return `<svg viewBox="0 0 64 32" preserveAspectRatio="none" aria-hidden="true">${marks.join('')}</svg>`;
 }
 
@@ -142,17 +151,17 @@ export class Timeline {
     const moveRow = `<div class="track move-row"><div class="track-head">Moves</div>
       <div class="lane" data-lane="moves" aria-label="Moves lane">${moves}</div></div>`;
 
-    const { drums } = project;
-    const any = hasDrums(drums);
-    const drumRow = `<div class="track drum-lane" ${drums.mute ? 'data-muted' : ''}><div class="track-head">
-      <button type="button" class="track-name" data-open="drums">Drums</button>
-      <button type="button" class="btn mute" data-mute="drums" aria-pressed="${drums.mute}" aria-label="Mute the drums">Mute</button></div>
-      <div class="lane" data-lane="drums">${Array.from({ length: project.song.bars }, (_, b) => {
-        const on = any && !drums.skip.includes(b);
-        return `<button type="button" class="drum-bar" data-drum-bar="${b}" aria-pressed="${on}" ${any ? '' : 'disabled'}
-          aria-label="Drums in bar ${b + 1}" style="left:${b * STEPS_PER_BAR * w}px;width:${STEPS_PER_BAR * w}px">${on ? drumMarks(drums, b) : ''}</button>`;
+    // Drums and melody loop under the whole song; each bar can be switched off.
+    const loopRow = (key, name, label, part, any, marks) => `<div class="track drum-lane" ${part.mute ? 'data-muted' : ''}><div class="track-head">
+      <button type="button" class="track-name" data-open="${key}">${name}</button>
+      <button type="button" class="btn mute" data-mute="${key}" aria-pressed="${part.mute}" aria-label="Mute the ${label}">Mute</button></div>
+      <div class="lane" data-lane="${key}">${Array.from({ length: project.song.bars }, (_, b) => {
+        const on = any && !part.skip.includes(b);
+        return `<button type="button" class="drum-bar" data-loop="${key}" data-at="${b}" aria-pressed="${on}" ${any ? '' : 'disabled'}
+          aria-label="${name} in bar ${b + 1}" style="left:${b * STEPS_PER_BAR * w}px;width:${STEPS_PER_BAR * w}px">${on ? marks(part, b) : ''}</button>`;
       }).join('')}</div></div>`;
-
+    const loops = loopRow('drums', 'Drums', 'drums', project.drums, hasDrums(project.drums), drumMarks)
+      + loopRow('tune', 'Melody', 'melody', project.tune, hasNotes(project.tune), tuneMarks);
     const tracks = project.song.tracks.map((t, ti) => {
       const clips = t.clips.map((c) => {
         const sound = project.sound(c.sound);
@@ -175,7 +184,7 @@ export class Timeline {
         <div class="lane" data-track="${ti}" aria-label="${esc(t.name)} lane">${clips}</div></div>`;
     }).join('');
 
-    this.rows.innerHTML = ruler + moveRow + drumRow + tracks;
+    this.rows.innerHTML = ruler + moveRow + loops + tracks;
 
     for (const el of this.rows.querySelectorAll('.clip:not(.move)')) {
       const found = project.findClip(el.dataset.id);
@@ -217,20 +226,21 @@ export class Timeline {
 
   onClick(e) {
     const mute = e.target.closest('[data-mute]');
-    if (mute?.dataset.mute === 'drums') {
-      this.h.onMuteDrums(mute.getAttribute('aria-pressed') !== 'true');
+    if (mute && /^(drums|tune)$/.test(mute.dataset.mute)) {
+      this.h.onMuteLoop(mute.dataset.mute, mute.getAttribute('aria-pressed') !== 'true');
       return;
     }
-    const drumBar = e.target.closest('[data-drum-bar]');
-    if (drumBar) {
-      this.h.onDrumBar(Number(drumBar.dataset.drumBar));
+    const loopBar = e.target.closest('[data-loop]');
+    if (loopBar) {
+      this.h.onLoopBar(loopBar.dataset.loop, Number(loopBar.dataset.at));
       return;
     }
-    if (e.target.closest('[data-open]')) {
-      this.h.onOpenDrums();
+    const opener = e.target.closest('[data-open]');
+    if (opener) {
+      this.h.onOpenLoop(opener.dataset.open);
       return;
     }
-    if (e.target.closest('[data-lane=drums]')) return;
+    if (e.target.closest('[data-lane=drums], [data-lane=tune]')) return;
     if (mute) {
       this.h.onMute(Number(mute.dataset.mute), mute.getAttribute('aria-pressed') !== 'true');
       return;

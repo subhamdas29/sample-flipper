@@ -2,6 +2,7 @@
 // with ready-made chains, chains the person saved, and "describe it".
 import { EFFECTS, CHAINS, MAX_FX, chainFrom, cleanChain, freshFx, knobText } from '../effects.js';
 import { VOICES } from '../audio/drums.js';
+import { LINES } from '../tune.js';
 import { $, esc, sliders } from './dom.js';
 
 export class Rack {
@@ -73,6 +74,7 @@ export class Rack {
     const mark = (fx) => (fx.length ? ` (${fx.length})` : '');
     const opt = (v, text, fx) => `<option value="${v}">${esc(text)}${mark(fx)}</option>`;
     return `${opt('mix', 'Whole mix', p.song.fx)}
+      <optgroup label="Melody">${opt('tune', 'All lines', p.tune.fx)}${p.tune.parts.map((t, i) => opt(`part:${i}`, LINES[i].name, t.fx)).join('')}</optgroup>
       <optgroup label="Tracks">${p.song.tracks.map((t) => opt(`track:${t.id}`, t.name, t.fx)).join('')}</optgroup>
       <optgroup label="Drums">${opt('drums', 'All drums', p.drums.fx)}${p.drums.rows.map((r, i) =>
         opt(`row:${i}`, `${r.chop ? 'Your chop' : VOICES[r.voice].name}, row ${i + 1}`, r.fx)).join('')}</optgroup>
