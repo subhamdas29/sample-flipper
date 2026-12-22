@@ -55,7 +55,11 @@ export class Pads {
       const s = project.pads[i];
       const flags = [];
       if (s.reverse) flags.push('Rev');
+      if (s.loop) flags.push('Loop');
+      if (s.speed !== 1) flags.push(`${s.speed}x`);
       if (s.pitch) flags.push(`${s.pitch > 0 ? '+' : '\u2212'}${Math.abs(s.pitch)}`);
+      if (s.layers.length) flags.push(`+${s.layers.length} more`);
+      if (s.fx.length) flags.push('FX');
       b.querySelector('.pad-flag').textContent = flags.join(' ');
     });
     this.redrawMinis();

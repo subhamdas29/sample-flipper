@@ -1,6 +1,8 @@
 // Make the code-generated WAV fixtures before any test runs.
 import { execFileSync } from 'node:child_process';
+import { fetchFont } from './font.js';
 
-export default function globalSetup() {
+export default async function globalSetup() {
   execFileSync(process.execPath, ['scripts/make-fixtures.mjs'], { stdio: 'inherit' });
+  await fetchFont();
 }
