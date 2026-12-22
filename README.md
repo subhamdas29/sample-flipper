@@ -4,8 +4,12 @@ Upload any sound, chop it onto 16 pads, flip it (reverse, pitch, speed, filters,
 
 ## Status
 
-- Stage 0, platform test page: built in `lab/`, passing locally. The in-viewer run on claude.ai is still to do. Results in `docs/stage-0-results.md`.
-- Stage 1, sample flipper: foundation built (audio engine, upload and drag-in, waveform with zoom and draggable chop markers, 16 pads with keyboard keys, per-pad reverse, pitch, volume and pan, auto-save). Next: auto-chop by hits and beats, pattern lane, whole-flip tools, "Flip it" with Claude, export.
+- Stage 0, platform test page: built in `lab/`. Results in `docs/stage-0-results.md`.
+- Stage 1, sample flipper: done. Several sounds per project, auto-chop, 16 pads with their own pitch, speed, trim, fades, loop and filter, a multi-track song with moves (sweeps, stutter, half time, tape stop), Flip it with Claude or by chance, undo, WAV export in a zip, and Copy project.
+- Stage 2, drums and effects: done. A step drum machine with kits and ready-made beats, 66 starter sounds, 14 effects that chain on any part, effects made from a description, layered pads, and pads or whole songs turned into new sounds.
+- Stage 3, melodies: done. A note grid where every note fits, six moods, stacks of notes under one tap, matching the notes to your sample, and tunes written by Claude or by chance.
+- Stage 4, polish: done. Three first steps, small app sounds, MP3 export, keyboard guide.
+- Next: sound lab.
 
 ## Run it locally
 
